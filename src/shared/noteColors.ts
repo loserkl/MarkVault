@@ -328,3 +328,72 @@ export function stripInlineFormattingFromMarkdown(rawText: string): string {
   }
   return out
 }
+
+export interface MarkdownFormatBrushSpec {
+  bold?: boolean
+  italic?: boolean
+  underline?: boolean
+  strike?: boolean
+  highlight?: boolean
+  code?: boolean
+  textColor?: string | null
+  textBg?: string | null
+}
+
+/**
+ * Extracts inline Markdown / HTML style flags from a selected Markdown snippet
+ * so Source/Split CodeMirror mode can capture a Format Brush payload.
+ */
+export function extractFormatBrushFromMarkdown(rawText: string): MarkdownFormatBrushSpec {
+  const trimmed = rawText.trim()
+  if (!trimmed) return {}
+  if (/^`[^`\n]+`$/.test(trimmed)) {
+    return { code: true }
+  }
+  const spanMatch = /<span\b[^>]*>/i.exec(trimmed)
+  const parsedColor = spanMatch ? parseColoredSpanOpenTag(spanMatch[0]) : { fg: null, bg: null }
+  const withoutBold = trimmed
+    .replace(/\*\*([^\n*][\s\S]*?[^\n*]|[^\s*])\*\*/g, '$1')
+    .replace(/__([^\n_][\s\S]*?[^\n_]|[^\s_])__/g, '$1')
+  return {
+    bold: /\*\*([^\n*][\s\S]*?[^\n*]|[^\s*])\*\*|__([^\n_][\s\S]*?[^\n_]|[^\s_])__|<(?:strong|b)\b/i.test(
+      trimmed
+    ),
+    italic: /(?:^|[^*])\*([^\s*](?:[^\n*]*?[^\s*])?)\*(?!\*)|<(?:em|i)\b/i.test(withoutBold),
+    underline: /<(?:u|ins)\b/i.test(trimmed),
+    strike: /~~([^\n~][\s\S]*?[^\n~]|[^\s~])~~|<(?:s|del)\b/i.test(trimmed),
+    highlight: /==([^\n=][\s\S]*?[^\n=]|[^\s=])==|<mark\b/i.test(trimmed),
+    textColor: parsedColor.fg,
+    textBg: parsedColor.bg
+  }
+}
+
+/**
+ * Applies a captured Format Brush style onto a raw Markdown text selection
+ * using standard GFM / inline HTML syntax.
+ */
+export function applyFormatBrushToMarkdown(
+  rawText: string,
+  brush: MarkdownFormatBrushSpec
+): string {
+  const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(rawText)
+  if (!match || !match[2]) return rawText
+  let core = stripInlineFormattingFromMarkdown(match[2])
+  if (!core) return rawText
+  if (brush.code) {
+    core = `\`${core.replace(/`/g, '')}\``
+  } else {
+    if (brush.textColor || brush.textBg) {
+      core = applyColorToMarkdownSnippet(core, {
+        fg: brush.textColor ?? null,
+        bg: brush.textBg ?? null
+      })
+    }
+    if (brush.underline) core = `<u>${core}</u>`
+    if (brush.highlight) core = `==${core}==`
+    if (brush.strike) core = `~~${core}~~`
+    if (brush.italic) core = `*${core}*`
+    if (brush.bold) core = `**${core}**`
+  }
+  return `${match[1]}${core}${match[3]}`
+}

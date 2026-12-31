@@ -8,6 +8,8 @@ import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu, useToast 
 import { moveSibling } from '../../utils/blockOrder'
 import { computeBlockHandlePlacement } from '../../utils/blockHandleLayout'
 import { getMountedEditorView } from './blockKeymap'
+import { copyTextToClipboard } from '../../utils/clipboardWrite'
+import { serializeProseMirrorSelectionToMarkdown } from './markdownBridge'
 import { commitFocusedNodeViewDraft } from './nodeViewDraft'
 
 interface BlockTarget {
@@ -469,6 +471,40 @@ export const BlockHandle = memo(function BlockHandle({
           <MenuItem label="待办清单" onSelect={() => selectTextBlock(menu.block, (chain) => { chain.toggleTaskList().run() })}/>
           <MenuSeparator/>
           <MenuItem icon={<Plus size={14} strokeWidth={1.75} />} label="在下方插入块" onSelect={insertAfter}/>
+          {menu.block.node.type.name === 'heading' && (
+            <MenuItem
+              icon={<Copy size={14} strokeWidth={1.75} />}
+              label="复制本节全部内容"
+              onSelect={() => {
+                const block = menu.block
+                if (!isCurrent(block)) return
+                const targetLevel = Number(block.node.attrs.level) || 1
+                const doc = editor.state.doc
+                let sectionEnd = doc.content.size
+                let passedSelf = false
+                doc.forEach((child, offset) => {
+                  if (offset === block.pos) {
+                    passedSelf = true
+                    return
+                  }
+                  if (
+                    passedSelf &&
+                    sectionEnd === doc.content.size &&
+                    child.type.name === 'heading' &&
+                    (Number(child.attrs.level) || 1) <= targetLevel
+                  ) {
+                    sectionEnd = offset
+                  }
+                })
+                const md = serializeProseMirrorSelectionToMarkdown(doc, block.pos, sectionEnd)
+                if (md) {
+                  void copyTextToClipboard(md).then((ok) => {
+                    if (ok) toast({ kind: 'success', message: `已复制「${block.node.textContent.trim() || '当前章节'}」整节内容` })
+                  })
+                }
+              }}
+            />
+          )}
           <MenuItem icon={<Copy size={14} strokeWidth={1.75} />} label="复制块" onSelect={() => {
             const block = menu.block
             if (isCurrent(block)) editor.commands.insertContentAt(block.pos + block.node.nodeSize, block.node.toJSON())

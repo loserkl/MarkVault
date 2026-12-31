@@ -127,6 +127,22 @@ export function extractMarkdownSections(contentMd: string): MarkdownSectionSlice
   return sections
 }
 
+/**
+ * Extracts the complete Markdown slice (from the target heading line through all nested
+ * sub-headings, tables, and code blocks up to the next sibling/ancestor heading) for a
+ * 0-based `TocHeading` index in `OutlinePanel`.
+ */
+export function extractSectionMarkdownByHeadingIndex(
+  contentMd: string,
+  headingIndex: number
+): { title: string; markdown: string } | null {
+  if (!contentMd.trim() || headingIndex < 0) return null
+  const sections = extractMarkdownSections(contentMd).filter((sec) => sec.level >= 1)
+  if (headingIndex >= sections.length) return null
+  const target = sections[headingIndex]
+  return { title: target.title, markdown: target.text }
+}
+
 export function findSectionAtOffset(contentMd: string, cursorOffset: number): MarkdownSectionSlice | null {
   const sections = extractMarkdownSections(contentMd)
   if (sections.length === 0) return null

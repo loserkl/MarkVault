@@ -27,6 +27,8 @@ interface InspectorProps {
   backlinks: NoteSummary[]
   onJumpHeading: (heading: TocHeading, index: number) => void
   onMoveSection?: (headingIndex: number, direction: SectionMoveDirection) => void
+  onCopySectionContent?: (headingIndex: number, heading: TocHeading) => void
+  onCopySectionLink?: (heading: TocHeading) => void
   onSelectNote: (id: string) => void
   onOpenWikiLink: (title: string) => Promise<void>
   onCopyWikiLink?: (title: string) => void
@@ -264,7 +266,9 @@ export const InspectorPanel = memo(function InspectorPanel(props: InspectorProps
       {tab === 'outline' && <OutlinePanel embedded noteId={props.note?.id} wordCount={props.note?.wordCount || 0}
         headings={props.headings} activeHeadingIndex={props.activeHeadingIndex}
         canMoveSections={props.canMoveSections} onJumpHeading={props.onJumpHeading}
-        onMoveSection={props.onMoveSection} />}
+        onMoveSection={props.onMoveSection}
+        onCopySectionContent={props.onCopySectionContent}
+        onCopySectionLink={props.onCopySectionLink} />}
       {tab === 'links' && (
         <div className="min-h-0 flex-1 overflow-y-auto mv-thin-scroll">
           <LinkList {...props} />

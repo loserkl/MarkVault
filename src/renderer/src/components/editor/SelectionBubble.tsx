@@ -9,6 +9,7 @@ import {
   Code,
   Link as LinkIcon,
   BookmarkPlus,
+  Paintbrush,
   Puzzle,
   RemoveFormatting,
   Sparkles,
@@ -44,6 +45,8 @@ interface SelectionBubbleProps {
   onSetTextBg?: (bg: string | null) => void
   onToggleCode?: () => void
   onClearFormatting?: () => void
+  formatBrushActive?: boolean
+  onToggleFormatBrush?: (lockContinuous?: boolean) => void
   onOpenLink?: () => void
   onSaveSnippet?: () => void
   onAiAction?: (action: SelectionAiAction) => void
@@ -68,7 +71,7 @@ const BubbleBtn: React.FC<{
   label: string
   shortcutKeys?: string
   active?: boolean
-  onClick: () => void
+  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void
   children: React.ReactNode
 }> = ({ label, shortcutKeys, active, onClick, children }) => (
   <IconButton
@@ -97,6 +100,8 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
   onSetTextBg,
   onToggleCode,
   onClearFormatting,
+  formatBrushActive = false,
+  onToggleFormatBrush,
   onOpenLink,
   onSaveSnippet,
   onAiAction,
@@ -320,6 +325,15 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
               onClick={onClearFormatting}
             >
               <RemoveFormatting className="w-4 h-4" strokeWidth={1.75} />
+            </BubbleBtn>
+          )}
+          {onToggleFormatBrush && (
+            <BubbleBtn
+              label="格式刷（单击刷一次 · 双击连续刷）"
+              active={formatBrushActive}
+              onClick={(e) => onToggleFormatBrush(e.detail >= 2)}
+            >
+              <Paintbrush className="w-4 h-4" strokeWidth={1.75} />
             </BubbleBtn>
           )}
           {onSaveSnippet && (

@@ -1,0 +1,209 @@
+import React, { useCallback, useMemo, useRef, useState } from 'react'
+import { Columns2, ExternalLink } from 'lucide-react'
+import type { Note } from '@shared/types'
+import type { TocHeading } from '../../utils/markdown'
+import { copyTextToClipboard } from '../../utils/clipboardWrite'
+import { CloseButton, DropdownSelect, IconButton, type DropdownOption } from '../../ui'
+import { PreviewPane, type PreviewPaneHandle } from './PreviewPane'
+
+interface NoteReferencePaneProps {
+  note: Note
+  isDark: boolean
+  noteTitles?: readonly string[]
+  fontClass: string
+  fontSize: number
+  onOpenInMain: (noteId: string) => void
+  onNavigateWikiLink: (title: string, openInMain: boolean) => void
+  onClose: () => void
+}
+
+export const NoteReferencePane: React.FC<NoteReferencePaneProps> = React.memo(
+  ({
+    note,
+    isDark,
+    noteTitles,
+    fontClass,
+    fontSize,
+    onOpenInMain,
+    onNavigateWikiLink,
+    onClose
+  }) => {
+    const previewRef = useRef<HTMLDivElement | null>(null)
+    const paneHandleRef = useRef<PreviewPaneHandle | null>(null)
+    const [headings, setHeadings] = useState<TocHeading[]>([])
+    const [selectedHeading, setSelectedHeading] = useState<string>('')
+
+    const handleHeadingsChange = useCallback((_noteId: string, next: TocHeading[]) => {
+      setHeadings(next)
+      setSelectedHeading('')
+    }, [])
+
+    const headingOptions = useMemo<DropdownOption[]>(
+      () =>
+        headings.map((h, idx) => ({
+          value: String(idx),
+          label: `${'　'.repeat(Math.max(0, h.level - 1))}${h.text}`
+        })),
+      [headings]
+    )
+
+    const handlePreviewClick = useCallback(
+      (e: React.MouseEvent<HTMLDivElement>) => {
+        const domSel = window.getSelection()
+        if (domSel && !domSel.isCollapsed && domSel.toString().trim().length > 0) {
+          return
+        }
+        const target = e.target as HTMLElement | null
+        if (!target) return
+
+        const copyBtn = target.closest<HTMLButtonElement>('.code-copy-btn')
+        if (copyBtn) {
+          const encoded = copyBtn.getAttribute('data-copy-code')
+          let rawCode = ''
+          if (encoded) {
+            try {
+              rawCode = decodeURIComponent(encoded)
+            } catch {
+              rawCode = ''
+            }
+          } else {
+            rawCode = copyBtn.closest('.code-card')?.querySelector('pre code')?.textContent ?? ''
+          }
+          if (rawCode) {
+            void copyTextToClipboard(rawCode).then((ok) => {
+              if (!ok || !copyBtn.isConnected) return
+              copyBtn.textContent = '已复制'
+              copyBtn.classList.add('copied')
+              window.setTimeout(() => {
+                if (!copyBtn.isConnected) return
+                copyBtn.textContent = '复制'
+                copyBtn.classList.remove('copied')
+              }, 1500)
+            })
+          }
+          return
+        }
+
+        const wikiEl = target.closest<HTMLElement>(
+          '.md-wikilink, .md-autolink, [data-wiki-title], [data-autolink-title]'
+        )
+        if (wikiEl) {
+          const title = (
+            wikiEl.getAttribute('data-wikilink') ||
+            wikiEl.getAttribute('data-wiki-title') ||
+            wikiEl.getAttribute('data-autolink-title') ||
+            ''
+          ).trim()
+          if (title) {
+            e.preventDefault()
+            e.stopPropagation()
+            onNavigateWikiLink(title, e.metaKey || e.ctrlKey)
+            return
+          }
+        }
+
+        const anchor = target.closest<HTMLAnchorElement>('a[href]')
+        if (anchor) {
+          const href = anchor.getAttribute('href') || ''
+          e.preventDefault()
+          if (href.startsWith('#')) {
+            let slug = href.slice(1)
+            try {
+              slug = decodeURIComponent(slug)
+            } catch {
+              // keep raw fragment
+            }
+            const idx = headings.findIndex((h) => h.slug === slug || h.id === slug)
+            if (idx >= 0) {
+              paneHandleRef.current?.jumpToHeadingIndex(idx)
+            }
+            return
+          }
+          if (/^(https?:\/\/|mailto:)/i.test(href)) {
+            window.open(href, '_blank')
+          }
+        }
+      },
+      [headings, onNavigateWikiLink]
+    )
+
+    return (
+      <aside
+        aria-label="右侧对照笔记"
+        className="w-[42%] min-w-[300px] max-w-[580px] shrink-0 h-full border-l border-separator bg-window flex flex-col overflow-hidden"
+      >
+        <div className="h-9 px-3 border-b border-separator bg-chrome/70 flex items-center justify-between gap-2 shrink-0 select-none">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Columns2 className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
+            <span className="px-1.5 py-0.5 rounded-sm bg-accent-soft text-accent text-micro font-medium shrink-0">
+              对照
+            </span>
+            <span className="text-footnote font-semibold text-primary truncate" title={note.title || '无标题'}>
+              {note.title || '无标题'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {headingOptions.length > 0 && (
+              <DropdownSelect
+                ariaLabel="跳转到对照章节"
+                size="xs"
+                variant="pill"
+                value={selectedHeading}
+                placeholder="跳至章节…"
+                options={headingOptions}
+                searchable={headingOptions.length > 8}
+                searchPlaceholder="筛选章节…"
+                menuWidthClass="w-56"
+                onChange={(val) => {
+                  setSelectedHeading(val)
+                  const idx = Number(val)
+                  if (Number.isInteger(idx) && idx >= 0) {
+                    paneHandleRef.current?.jumpToHeadingIndex(idx)
+                  }
+                }}
+              />
+            )}
+            <IconButton
+              size="xs"
+              label="在主编辑器中打开此笔记"
+              onClick={() => onOpenInMain(note.id)}
+            >
+              <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+            <CloseButton size="xs" label="关闭右侧对照" onClick={onClose} />
+          </div>
+        </div>
+
+        <div
+          className={`flex-1 min-h-0 flex flex-col overflow-hidden ${fontClass}`}
+          style={{ ['--mv-font-size' as string]: `${fontSize}px` }}
+        >
+          <PreviewPane
+            ref={paneHandleRef}
+            note={note}
+            active
+            isDark={isDark}
+            isSplit
+            noteTitles={noteTitles}
+            previewRef={previewRef}
+            heading={
+              <header className="mb-4 pb-3 border-b border-separator/70">
+                <h1 className="text-title font-semibold text-primary break-words">
+                  {note.title || '无标题'}
+                </h1>
+              </header>
+            }
+            onClick={handlePreviewClick}
+            onOpenTemplates={() => undefined}
+            onOpenTableModal={() => undefined}
+            onHeadingsChange={handleHeadingsChange}
+          />
+        </div>
+      </aside>
+    )
+  }
+)
+
+NoteReferencePane.displayName = 'NoteReferencePane'
+export default NoteReferencePane

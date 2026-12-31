@@ -518,6 +518,11 @@ export default function App() {
     clearWikiPreviewCache()
   }, [handleVaultReloaded, refreshVaultLists])
 
+  const [referenceNoteId, setReferenceNoteId] = useState<string | null>(null)
+  const [fetchedReferenceNote, setFetchedReferenceNote] = useState<Note | null>(null)
+  const referenceNoteIdRef = useRef<string | null>(null)
+  referenceNoteIdRef.current = referenceNoteId
+
   const selectNote = useCallback(async (id: string) => {
     preloadEditor(viewModeRef.current)
     const selected = await selectNoteInternal(id, () => {
@@ -1304,6 +1309,9 @@ export default function App() {
   const visibleOrder = () => Array.from(document.querySelectorAll<HTMLElement>('.mv-library-list [data-note-id]')).map((row) => row.dataset.noteId!).filter(Boolean)
   const removeFromWorkspace = async (removed: Set<string>, order: string[]) => {
     for (const id of removed) discardPendingForNote(id)
+    if (referenceNoteIdRef.current && removed.has(referenceNoteIdRef.current)) {
+      setReferenceNoteId(null)
+    }
     setOpenTabs((tabs) => tabs.filter((tab) => !removed.has(tab.id)))
     setPref('recentNotes', getPref('recentNotes').filter((id) => !removed.has(id)))
     setPinnedTabs((ids) => ids.filter((id) => !removed.has(id)))
@@ -2143,6 +2151,8 @@ export default function App() {
     const fresh = await window.api.getAppConfig()
     setAppConfig(fresh)
     setActiveNote(null)
+    setReferenceNoteId(null)
+    setFetchedReferenceNote(null)
     setRestoredTabVault(null)
     setOpenTabs([])
     setNavHistory({ stack: [], index: -1 })
@@ -3734,6 +3744,83 @@ export default function App() {
     handleInsertPluginOutputToNote(md, '已插入当前笔记')
   }), [handleInsertPluginOutputToNote, toast])
 
+  useEffect(() => {
+    if (!vaultPath || !referenceNoteId) {
+      setFetchedReferenceNote(null)
+      return
+    }
+    if (activeNote?.id === referenceNoteId) {
+      return
+    }
+    let cancelled = false
+    const syncRefNote = () => {
+      void window.api
+        .getNote(referenceNoteId)
+        .then((loaded) => {
+          if (cancelled) return
+          if (!loaded || loaded.isDeleted || loaded.noteKind === 'secret') {
+            setReferenceNoteId((cur) => (cur === referenceNoteId ? null : cur))
+            setFetchedReferenceNote(null)
+            return
+          }
+          setFetchedReferenceNote(loaded)
+        })
+        .catch(() => undefined)
+    }
+    syncRefNote()
+    window.addEventListener('mv:notes-changed', syncRefNote)
+    return () => {
+      cancelled = true
+      window.removeEventListener('mv:notes-changed', syncRefNote)
+    }
+  }, [vaultPath, referenceNoteId, activeNote?.id, lockStatus.sessionUnlocked])
+
+  const effectiveReferenceNote = useMemo(() => {
+    if (!referenceNoteId) return null
+    if (activeNote && activeNote.id === referenceNoteId) return activeNote
+    return fetchedReferenceNote && fetchedReferenceNote.id === referenceNoteId
+      ? fetchedReferenceNote
+      : null
+  }, [referenceNoteId, activeNote, fetchedReferenceNote])
+
+  const handleOpenNoteBeside = useCallback(
+    (id: string) => {
+      const summary =
+        activeNoteRef.current?.id === id
+          ? activeNoteRef.current
+          : notesRef.current.find((n) => n.id === id)
+      if (summary?.noteKind === 'secret') {
+        toast({ kind: 'info', message: '专用密码文档不支持分屏对照' })
+        return
+      }
+      if (summary?.isLocked && !lockStatusRef.current.sessionUnlocked) {
+        toast({ kind: 'info', message: '该笔记已加锁，请先打开并解锁后再分屏对照' })
+        return
+      }
+      if (!activeNoteRef.current || activeNoteRef.current.isDeleted) {
+        void selectNote(id)
+        return
+      }
+      preloadEditor(viewModeRef.current)
+      setAiHubOpen(false)
+      setMainView('editor')
+      setReferenceNoteId(id)
+    },
+    [selectNote, setMainView, toast]
+  )
+
+  const handleCloseReferenceNote = useCallback(() => {
+    setReferenceNoteId(null)
+  }, [])
+
+  const handleOpenReferenceInMain = useCallback(
+    (id: string) => {
+      setReferenceNoteId(null)
+      void selectNote(id)
+    },
+    [selectNote]
+  )
+
   const handleOpenSyncSettingsCb = useCallback((issue?: boolean) => openSettings('sync', Boolean(issue)), [openSettings])
   const handleOpenConflictsCb = useCallback(() => handleSelectNav({ type: 'conflicts' }), [handleSelectNav])
   const getNoteMenu = useCallback(
@@ -3743,6 +3830,7 @@ export default function App() {
         note,
         context: {
           open: () => void selectNote(id),
+          openBeside: note.noteKind !== 'secret' ? () => handleOpenNoteBeside(id) : undefined,
           createNote: () => void handleCreateNote(note.folderId ?? null),
           pin: () => handleTogglePin(note),
           favorite: () => handleToggleFavorite(note),
@@ -3764,6 +3852,7 @@ export default function App() {
     },
     [
       selectNote,
+      handleOpenNoteBeside,
       handleCreateNote,
       handleTogglePin,
       handleToggleFavorite,
@@ -3947,6 +4036,29 @@ export default function App() {
         folderId: activeNoteRef.current?.folderId ?? getCurrentTargetFolderId()
       }),
     [createAndOpen, getCurrentTargetFolderId]
+  )
+
+  const handleNavigateReferenceWikiLink = useCallback(
+    (rawTarget: string, openInMain: boolean) => {
+      if (openInMain) {
+        void handleOpenWikiLinkFromEditorCb(rawTarget)
+        return
+      }
+      const targetTitle = rawTarget.split('#')[0].split('|')[0].trim()
+      if (!targetTitle) return
+      const matched = notesRef.current.find(
+        (n) =>
+          !n.isDeleted &&
+          n.noteKind !== 'secret' &&
+          n.title.trim().toLowerCase() === targetTitle.toLowerCase()
+      )
+      if (matched) {
+        handleOpenNoteBeside(matched.id)
+      } else {
+        void handleOpenWikiLinkFromEditorCb(rawTarget)
+      }
+    },
+    [handleOpenNoteBeside, handleOpenWikiLinkFromEditorCb]
   )
 
   const handleOpenHistoryCb = useCallback(() => {
@@ -4249,6 +4361,7 @@ export default function App() {
           onReorderFolders={handleReorderFolders}
           onSortFoldersByName={handleSortFoldersByName}
           onSelectNote={handleSelectListNote}
+          onOpenNoteBeside={handleOpenNoteBeside}
           onFocusEditor={handleFocusEditor}
           onCreateNote={handleCreateNoteCb}
           onCreateSecretNote={handleCreateSecretNoteCb}
@@ -4458,6 +4571,10 @@ export default function App() {
           titleFocusTrigger={titleFocusTrigger}
           pendingHeadingJump={pendingHeadingJump}
           onConsumeHeadingJump={consumeHeadingJumpCb}
+          referenceNote={effectiveReferenceNote}
+          onCloseReferenceNote={handleCloseReferenceNote}
+          onOpenReferenceInMain={handleOpenReferenceInMain}
+          onNavigateReferenceWikiLink={handleNavigateReferenceWikiLink}
         />
           </div>
         </div>

@@ -104,6 +104,7 @@ import type { PreviewPaneHandle } from './editor/PreviewPane'
 import type { PluginToAiHandoffPayload } from '@shared/workbenchTypes'
 import type { AiSelectionContext } from './AiAssistantPanel'
 import {
+  extractSectionMarkdownByHeadingIndex,
   verifyAiReplacementPreflight,
   type AiReplaceOutcome,
   type AiReplacementTarget,
@@ -146,6 +147,9 @@ const TableBuilderModal = lazy(() =>
 )
 const SecretDocumentEditor = lazy(() =>
   import('./SecretDocumentEditor').then((m) => ({ default: m.SecretDocumentEditor }))
+)
+const NoteReferencePane = lazy(() =>
+  import('./editor/NoteReferencePane').then((m) => ({ default: m.NoteReferencePane }))
 )
 
 export type { EditorViewMode }
@@ -241,6 +245,10 @@ interface MarkdownEditorProps {
   titleFocusTrigger?: number
   pendingHeadingJump?: { noteId: string; heading: string; citation?: boolean; seq: number } | null
   onConsumeHeadingJump?: () => void
+  referenceNote?: Note | null
+  onCloseReferenceNote?: () => void
+  onOpenReferenceInMain?: (noteId: string) => void
+  onNavigateReferenceWikiLink?: (title: string, openInMain: boolean) => void
 }
 
 const NoteTitleInput = React.memo(function NoteTitleInput({
@@ -423,11 +431,16 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   focusTrigger,
   titleFocusTrigger,
   pendingHeadingJump,
-  onConsumeHeadingJump
+  onConsumeHeadingJump,
+  referenceNote,
+  onCloseReferenceNote,
+  onOpenReferenceInMain,
+  onNavigateReferenceWikiLink
 }) => {
   // Keep the floating formatting controls visible unless explicitly collapsed.
   const [showFormatBar, setShowFormatBar] = usePref('formatBar')
   const [inspectorOpen, setInspectorOpen] = usePref('showInspector')
+  const [formatBrushMode, setFormatBrushMode] = useState<'off' | 'once' | 'locked'>('off')
   const [inspectorTab] = usePref('inspectorTab')
   const showOutline = workspaceVisible && inspectorOpen && inspectorTab === 'outline'
   const [outlineEverOpened, setOutlineEverOpened] = useState(inspectorOpen)
@@ -1013,10 +1026,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     setActiveHeadingIdx(-1)
     setAddingTag(false)
     setTagInput('')
+    setFormatBrushMode('off')
   }, [note?.id])
 
   useEffect(() => {
     setActiveHeadingIdx(-1)
+    setFormatBrushMode('off')
     if (viewMode === 'edit') {
       setPreviewHeadingsState({ noteId: '', items: [] })
     } else {
@@ -1850,6 +1865,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         if (isRichModeRef.current) richRef.current?.clearFormatting()
         else splitRef.current?.clearFormatting()
       },
+      onToggleFormatBrush: (lockContinuous?: boolean) => {
+        if (isRichModeRef.current) richRef.current?.toggleFormatBrush(lockContinuous)
+        else splitRef.current?.toggleFormatBrush(lockContinuous)
+      },
       onToggleBlockquote: () => {
         if (isRichModeRef.current) richRef.current?.toggleBlockquote()
         else splitRef.current?.linePrefix('> ')
@@ -1981,6 +2000,39 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     },
     [lockStatus?.sessionUnlocked]
   )
+
+  const handleCopySectionContent = useCallback(
+    (headingIndex: number) => {
+      const cur = noteLatestRef.current
+      if (!cur) return
+      if (cur.isLocked && (cur.lockedContentRedacted || !lockStatus?.sessionUnlocked)) return
+      const sectionRes = extractSectionMarkdownByHeadingIndex(getLiveMarkdown(), headingIndex)
+      if (!sectionRes?.markdown) {
+        onToastRef.current('未找到对应章节内容', 'info')
+        return
+      }
+      const headingTitle =
+        headingsRef.current[headingIndex]?.text || sectionRes.title || '当前章节'
+      void copyTextToClipboard(sectionRes.markdown).then((ok) => {
+        onToastRef.current(
+          ok ? `已复制「${headingTitle}」整节内容` : '复制章节内容失败',
+          ok ? 'success' : 'error'
+        )
+      })
+    },
+    [getLiveMarkdown, lockStatus?.sessionUnlocked]
+  )
+
+  const handleCopySectionLink = useCallback((heading: TocHeading) => {
+    const cur = noteLatestRef.current
+    if (!cur || !heading) return
+    const title = cur.title.trim() || '无标题笔记'
+    const cleanHeading = heading.text.replace(/[\[\]|#^]/g, '').trim()
+    const link = cleanHeading ? `[[${title}#${cleanHeading}]]` : `[[${title}]]`
+    void copyTextToClipboard(link).then((ok) => {
+      onToastRef.current(ok ? `已复制章节双链 ${link}` : '复制双链失败', ok ? 'success' : 'error')
+    })
+  }, [])
 
   const handleCloseInspector = useCallback(() => setInspectorOpen(false), [])
   const handleToggleFormatBar = useCallback(() => setShowFormatBar((v) => !v), [setShowFormatBar])
@@ -2138,6 +2190,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                 !(note.isLocked && (note.lockedContentRedacted || !lockStatus?.sessionUnlocked))
             )}
             backlinks={backlinks} onJumpHeading={handleJumpHeading} onMoveSection={handleMoveSection}
+            onCopySectionContent={handleCopySectionContent} onCopySectionLink={handleCopySectionLink}
             onSelectNote={onSelectNote} onOpenWikiLink={onOpenWikiLink} onCopyWikiLink={onCopyWikiLink}
             onChangeFolder={onChangeFolder} onAddTag={onAddTag} onRemoveTag={onRemoveTag} onTogglePin={onTogglePin} onToggleFavorite={onToggleFavorite}
             onOpenHistory={onOpenHistory} onOpenReminder={onOpenNoteReminder} onDuplicate={onDuplicateNote} onSaveTemplate={onSaveAsTemplate && !note?.isLocked ? onSaveAsTemplate : undefined} onDelete={onDeleteNote}
@@ -2600,9 +2653,18 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   const formatBar = showFormatBar && viewMode !== 'preview' && !note.isDeleted ? (
     <FormatBar
       active={isRichMode ? activeFormat : undefined}
+      formatBrushMode={formatBrushMode}
       {...formatBarHandlers}
     />
   ) : null
+
+  const visibleReferenceNote =
+    referenceNote &&
+    !referenceNote.isDeleted &&
+    referenceNote.noteKind !== 'secret' &&
+    !(referenceNote.isLocked && (referenceNote.lockedContentRedacted || !lockStatus?.sessionUnlocked))
+      ? referenceNote
+      : null
 
   return (
     <main ref={mainShellRef} className={`${documentShellClass} flex flex-col`} data-page-guide-surface>
@@ -2814,6 +2876,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onOpenPluginCenter={onOpenPluginCenter}
                   onOpenSnippetPicker={handleOpenRichSnippetPicker}
                   onSaveSelectionAsSnippet={handleSaveSelectionAsSnippet}
+                  onFormatBrushModeChange={setFormatBrushMode}
                   onToast={onToast}
                 />
               )}
@@ -2837,6 +2900,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onOpenPluginCenter={onOpenPluginCenter}
                   onOpenSnippetPicker={handleOpenSplitSnippetPicker}
                   onSaveSelectionAsSnippet={handleSaveSelectionAsSnippet}
+                  onFormatBrushModeChange={setFormatBrushMode}
                   onToast={onToast}
                 />
               )}
@@ -2862,6 +2926,26 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             </FeatureBoundary>
           </div>
         </div>
+
+        {visibleReferenceNote &&
+          onCloseReferenceNote &&
+          onOpenReferenceInMain &&
+          onNavigateReferenceWikiLink && (
+            <FeatureBoundary fallback={null}>
+              <React.Suspense fallback={null}>
+                <NoteReferencePane
+                  note={visibleReferenceNote}
+                  isDark={isDark}
+                  noteTitles={vaultNoteTitles}
+                  fontClass={editorFontClass}
+                  fontSize={fontSize}
+                  onOpenInMain={onOpenReferenceInMain}
+                  onNavigateWikiLink={onNavigateReferenceWikiLink}
+                  onClose={onCloseReferenceNote}
+                />
+              </React.Suspense>
+            </FeatureBoundary>
+          )}
 
         {renderInspector()}
       </div>

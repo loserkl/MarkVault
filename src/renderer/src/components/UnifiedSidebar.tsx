@@ -50,6 +50,7 @@ export interface UnifiedSidebarProps {
   onReorderFolders?: (orderedIds: string[]) => Promise<void>
   onSortFoldersByName?: () => Promise<void>
   onSelectNote: (id: string, reuseTab?: boolean) => void
+  onOpenNoteBeside?: (id: string) => void
   onFocusEditor: () => void
   onCreateNote: (folderId?: string | null) => void
   onCreateSecretNote?: (folderId?: string | null) => void

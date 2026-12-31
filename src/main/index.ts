@@ -348,7 +348,9 @@ protocol.registerSchemesAsPrivileged([
     scheme: 'vault-asset',
     privileges: {
       standard: true,
-      secure: true
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true
     }
   },
   {
@@ -14483,12 +14485,19 @@ app.whenReady().then(async () => {
       const baseName = path.basename(fullPath, path.extname(fullPath))
       const isContentAddressed = /^[0-9a-f]{64}$/i.test(baseName)
       const etag = `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`
+      const reqOrigin = request.headers.get('origin') || ''
+      const allowLocalCors =
+        !reqOrigin ||
+        reqOrigin === 'null' ||
+        reqOrigin.startsWith('file://') ||
+        /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(reqOrigin)
       return new Response(file.body, {
         status: file.status,
         headers: {
           'Content-Type': mime,
           'Content-Security-Policy': "default-src 'none'; sandbox",
           'X-Content-Type-Options': 'nosniff',
+          ...(allowLocalCors ? { 'Access-Control-Allow-Origin': '*' } : {}),
           ETag: etag,
           // Only mark 64-hex SHA-256 content-addressed assets immutable; named/imported assets revalidate
           'Cache-Control': isContentAddressed ? 'private, max-age=86400, immutable' : 'private, no-cache'

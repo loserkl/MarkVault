@@ -1,5 +1,5 @@
 // 侧栏、标签页和首页共用笔记菜单，各入口按可用操作传入回调。
-import { ArrowDown, ArrowUp, BellPlus, BookmarkPlus, ClipboardCopy, ClipboardPaste, Copy, Crosshair, FilePlus2, FileText, Folder, Link2, Lock, LockOpen, Pencil, Pin, ShieldCheck, ShieldOff, Star, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, BellPlus, BookmarkPlus, ClipboardCopy, ClipboardPaste, Columns2, Copy, Crosshair, FilePlus2, FileText, Folder, Link2, Lock, LockOpen, Pencil, Pin, ShieldCheck, ShieldOff, Star, Trash2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { NoteSummary } from '@shared/types'
 import { shortcut } from '../data/shortcuts'
@@ -8,6 +8,7 @@ import { Icon, MenuItem, MenuSeparator } from '../ui'
 export interface NoteMenuContext {
   open?: () => void
   openInTab?: () => void
+  openBeside?: () => void
   createNote?: () => void
   locateInTree?: () => void
   rename?: () => void
@@ -39,6 +40,7 @@ export function buildNoteMenu(
     [
       { label: '打开', glyph: FileText, run: context.open },
       { label: '在新标签页打开', glyph: FileText, shortcut: shortcut('openInTab'), run: context.openInTab },
+      { label: '在右侧对照查看', glyph: Columns2, run: context.openBeside },
       { label: '新建笔记', glyph: FilePlus2, run: context.createNote },
       { label: '在目录中定位', glyph: Crosshair, run: context.locateInTree }
     ],

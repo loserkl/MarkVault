@@ -30,7 +30,8 @@ import {
   FileSymlink,
   Calendar,
   RefreshCw,
-  RemoveFormatting
+  RemoveFormatting,
+  Paintbrush
 } from 'lucide-react'
 import { shortcut } from '../../data/shortcuts'
 import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu } from '../../ui'
@@ -51,6 +52,8 @@ interface FormatBarProps {
   onToggleStrike: () => void
   onToggleCode: () => void
   onClearFormatting?: () => void
+  formatBrushMode?: 'off' | 'once' | 'locked'
+  onToggleFormatBrush?: (lockContinuous?: boolean) => void
   onToggleBlockquote: () => void
   onToggleBulletList: () => void
   onToggleOrderedList: () => void
@@ -84,6 +87,8 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
   onToggleStrike,
   onToggleCode,
   onClearFormatting,
+  formatBrushMode = 'off',
+  onToggleFormatBrush,
   onToggleBlockquote,
   onToggleBulletList,
   onToggleOrderedList,
@@ -250,6 +255,22 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
               onClick={onClearFormatting}
             >
               <RemoveFormatting className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          )}
+          {onToggleFormatBrush && (
+            <IconButton
+              size="xs"
+              active={formatBrushMode !== 'off'}
+              label={
+                formatBrushMode === 'locked'
+                  ? '连续格式刷已锁定（点击或按 Esc 退出）'
+                  : formatBrushMode === 'once'
+                    ? '格式刷已就绪（框选目标文字/单元格即可套用，双击可连续刷）'
+                    : '格式刷（单击刷一次 · 双击锁定连续刷）'
+              }
+              onClick={(e) => onToggleFormatBrush(e.detail >= 2)}
+            >
+              <Paintbrush className="w-3.5 h-3.5" strokeWidth={1.75} />
             </IconButton>
           )}
 

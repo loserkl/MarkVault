@@ -900,6 +900,155 @@ export function clearInlineFormatting(editor: Editor): boolean {
   return true
 }
 
+export interface FormatBrushPayload {
+  bold: boolean
+  italic: boolean
+  underline: boolean
+  strike: boolean
+  highlight: boolean
+  code: boolean
+  textColor: string | null
+  textBg: string | null
+  cellBg: string | null
+  fromTableCell: boolean
+}
+
+const BRUSHABLE_MARK_NAMES = [
+  'bold',
+  'italic',
+  'underline',
+  'strike',
+  'highlight',
+  'code',
+  'textColor',
+  'textBg'
+] as const
+
+/**
+ * Captures the inline marks (and table `cellBg` when inside a table cell) from the active selection.
+ */
+export function captureFormatBrush(state: EditorState): FormatBrushPayload {
+  const { selection } = state
+  const inCellSel = isTableCellSelection(selection)
+  const cellDepth = findAncestorDepth(state, ['tableCell', 'tableHeader'])
+  const fromTableCell = inCellSel || cellDepth > 0
+  const cellBg = fromTableCell ? getActiveTableCellBg(state) : null
+
+  let marks = selection.$from.marks()
+  if (!selection.empty) {
+    state.doc.nodesBetween(selection.from, selection.to, (node) => {
+      if (node.isText && node.text?.trim()) {
+        marks = node.marks
+        return false
+      }
+      return true
+    })
+  }
+
+  const out: FormatBrushPayload = {
+    bold: false,
+    italic: false,
+    underline: false,
+    strike: false,
+    highlight: false,
+    code: false,
+    textColor: null,
+    textBg: null,
+    cellBg,
+    fromTableCell
+  }
+  for (const m of marks) {
+    const name = m.type.name
+    if (name === 'bold') out.bold = true
+    else if (name === 'italic') out.italic = true
+    else if (name === 'underline') out.underline = true
+    else if (name === 'strike') out.strike = true
+    else if (name === 'highlight') out.highlight = true
+    else if (name === 'code') out.code = true
+    else if (name === 'textColor') out.textColor = normalizeNoteColorValue(m.attrs.color, 'fg')
+    else if (name === 'textBg') out.textBg = normalizeNoteColorValue(m.attrs.bg, 'bg')
+  }
+  return out
+}
+
+/**
+ * Applies a captured FormatBrushPayload onto the current TextSelection or Table CellSelection
+ * (preserving existing hyperlink `link` marks while replacing typography/color marks) in one undoable transaction.
+ */
+export function applyFormatBrush(editor: Editor, brush: FormatBrushPayload): boolean {
+  if (editor.isDestroyed || !editor.isEditable) return false
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  const { state } = editor
+  const { selection, schema } = state
+  const tr = state.tr
+
+  const buildMarks = () => {
+    const list = []
+    if (brush.code && schema.marks.code) {
+      list.push(schema.marks.code.create())
+      return list
+    }
+    if (brush.bold && schema.marks.bold) list.push(schema.marks.bold.create())
+    if (brush.italic && schema.marks.italic) list.push(schema.marks.italic.create())
+    if (brush.underline && schema.marks.underline) list.push(schema.marks.underline.create())
+    if (brush.strike && schema.marks.strike) list.push(schema.marks.strike.create())
+    if (brush.highlight && schema.marks.highlight) list.push(schema.marks.highlight.create())
+    if (brush.textColor && schema.marks.textColor) {
+      list.push(schema.marks.textColor.create({ color: brush.textColor }))
+    }
+    if (brush.textBg && schema.marks.textBg) {
+      list.push(schema.marks.textBg.create({ bg: brush.textBg }))
+    }
+    return list
+  }
+
+  const applyMarksToRange = (from: number, to: number) => {
+    if (to <= from) return
+    for (const name of BRUSHABLE_MARK_NAMES) {
+      const mt = schema.marks[name]
+      if (mt) tr.removeMark(from, to, mt)
+    }
+    for (const mk of buildMarks()) {
+      tr.addMark(from, to, mk)
+    }
+  }
+
+  if (isTableCellSelection(selection)) {
+    const cells = collectSelectedTableCells(state)
+    if (cells.length === 0) return false
+    for (const { node, pos } of cells) {
+      applyMarksToRange(pos + 1, pos + node.nodeSize - 1)
+      if (brush.fromTableCell) {
+        tr.setNodeMarkup(pos, undefined, { ...node.attrs, cellBg: brush.cellBg })
+      }
+    }
+    view.dispatch(tr)
+    focusViewWithoutScroll(view)
+    return true
+  }
+
+  if (selection.empty) {
+    // Clicking inside a table cell when the brush was copied from a table cell applies cellBg + cell text style
+    const cellDepth = findAncestorDepth(state, ['tableCell', 'tableHeader'])
+    if (brush.fromTableCell && cellDepth > 0) {
+      const pos = selection.$from.before(cellDepth)
+      const node = selection.$from.node(cellDepth)
+      applyMarksToRange(pos + 1, pos + node.nodeSize - 1)
+      tr.setNodeMarkup(pos, undefined, { ...node.attrs, cellBg: brush.cellBg })
+      view.dispatch(tr)
+      focusViewWithoutScroll(view)
+      return true
+    }
+    return false
+  }
+
+  applyMarksToRange(selection.from, selection.to)
+  view.dispatch(tr)
+  focusViewWithoutScroll(view)
+  return true
+}
+
 // ==================== Table Productivity (Cell Summary, Row/Col Move, Column Sort) ====================
 
 const SINGLE_CELL_NUMBER_RE =

@@ -42,6 +42,7 @@ import {
   ExternalLink,
   Link2Off,
   Pencil,
+  Copy,
   Check,
   X,
   Search,
@@ -133,9 +134,11 @@ import {
 import { compileAutoNoteLinkMatcher } from '@shared/autoNoteLinks'
 import type { MermaidLightboxPayload } from './MermaidLightboxModal'
 import {
+  applyFormatBrush,
   applyScopedBlockFormat,
   applyTextBackground,
   applyTextColor,
+  captureFormatBrush,
   clearInlineFormatting,
   computeSelectedTableCellsSummary,
   focusEditorWithoutScroll,
@@ -153,8 +156,14 @@ import {
   setAllTableCellsAlignment,
   setTableColumnAlignment,
   sortTableByActiveColumn,
+  type FormatBrushPayload,
   type TableSelectionSummary
 } from './blockKeymap'
+import {
+  copyTableAsCardImage,
+  copyTableForSpreadsheet,
+  extractActiveTableExportModel
+} from '../../utils/tableShare'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { normalizeNoteColorValue } from '@shared/noteColors'
 import { TextColorPopover } from './TextColorPopover'
@@ -220,7 +229,7 @@ registerMemoryCache({
   }
 })
 
-const TABLE_TOOLBAR_MAX_WIDTH = 760
+const TABLE_TOOLBAR_MAX_WIDTH = 840
 const TABLE_ALIGNMENTS = [
   { value: 'left', label: '当前列左对齐', Icon: AlignLeft },
   { value: 'center', label: '当前列居中对齐', Icon: AlignCenter },
@@ -310,6 +319,7 @@ export interface RichEditorHandle {
   toggleStrike: () => void
   toggleCode: () => void
   clearFormatting: () => void
+  toggleFormatBrush: (lockContinuous?: boolean) => void
   toggleBlockquote: () => void
   toggleBulletList: () => void
   toggleOrderedList: () => void
@@ -373,6 +383,7 @@ interface RichMarkdownEditorProps {
   onOpenPluginCenter?: () => void
   onOpenSnippetPicker?: (anchor: EditorCursorAnchor) => void
   onSaveSelectionAsSnippet?: (payload: SaveSelectionSnippetPayload) => void
+  onFormatBrushModeChange?: (mode: 'off' | 'once' | 'locked') => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
@@ -583,6 +594,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       onOpenPluginCenter,
       onOpenSnippetPicker,
       onSaveSelectionAsSnippet,
+      onFormatBrushModeChange,
       onToast
     },
     ref
@@ -606,6 +618,19 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     onOpenSnippetPickerRef.current = onOpenSnippetPicker
     const onSaveSelectionAsSnippetRef = useRef(onSaveSelectionAsSnippet)
     onSaveSelectionAsSnippetRef.current = onSaveSelectionAsSnippet
+    const onFormatBrushModeChangeRef = useRef(onFormatBrushModeChange)
+    onFormatBrushModeChangeRef.current = onFormatBrushModeChange
+    const [formatBrushMode, setFormatBrushMode] = useState<'off' | 'once' | 'locked'>('off')
+    const formatBrushModeRef = useRef<'off' | 'once' | 'locked'>('off')
+    const formatBrushPayloadRef = useRef<FormatBrushPayload | null>(null)
+    const updateFormatBrushMode = useCallback((nextMode: 'off' | 'once' | 'locked') => {
+      formatBrushModeRef.current = nextMode
+      if (nextMode === 'off') {
+        formatBrushPayloadRef.current = null
+      }
+      setFormatBrushMode((prev) => (prev === nextMode ? prev : nextMode))
+      onFormatBrushModeChangeRef.current?.(nextMode)
+    }, [])
     const showFormatBarRef = useRef(showFormatBar)
     const typewriterModeRef = useRef(typewriterMode)
     const shouldTypewriterScrollRef = useRef(false)
@@ -1999,6 +2024,22 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         if (!isPointerDraggingRef.current) return
         isPointerDraggingRef.current = false
         requestAnimationFrame(() => {
+          const ed = editorRef.current
+          if (
+            formatBrushModeRef.current !== 'off' &&
+            formatBrushPayloadRef.current &&
+            ed &&
+            !ed.isDestroyed &&
+            ed.isEditable
+          ) {
+            if (applyFormatBrush(ed, formatBrushPayloadRef.current)) {
+              if (formatBrushModeRef.current === 'once') {
+                updateFormatBrushMode('off')
+              }
+              if (bubblePosRef.current !== null) setBubblePos(null)
+              return
+            }
+          }
           updateUiOverlays()
         })
       }
@@ -2008,7 +2049,20 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         window.removeEventListener('mouseup', onPointerEnd, true)
         window.removeEventListener('blur', onPointerEnd)
       }
-    }, [updateUiOverlays])
+    }, [updateFormatBrushMode, updateUiOverlays])
+
+    useEffect(() => {
+      if (formatBrushMode === 'off') return
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
+          e.preventDefault()
+          e.stopPropagation()
+          updateFormatBrushMode('off')
+        }
+      }
+      window.addEventListener('keydown', onKeyDown, true)
+      return () => window.removeEventListener('keydown', onKeyDown, true)
+    }, [formatBrushMode, updateFormatBrushMode])
 
     useEffect(() => {
       if (!editor) return
@@ -2255,6 +2309,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
               : EMPTY_FIND_MATCH_INFO
           )
           setWikiPromptOpen((prev) => (prev ? false : prev))
+          if (formatBrushModeRef.current !== 'off') updateFormatBrushMode('off')
           lastActiveHeadingIdxRef.current = -1
         }
         if (trackActiveHeadingRef.current && onHeadingsChangeRef.current) {
@@ -3535,6 +3590,30 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     )
     jumpToHeadingSlugRef.current = jumpToHeadingSlug
 
+    const toggleFormatBrush = useCallback(
+      (lockContinuous = false) => {
+        if (!editor || editor.isDestroyed || !editor.isEditable) return
+        if (lockContinuous) {
+          if (!formatBrushPayloadRef.current || formatBrushModeRef.current === 'off') {
+            formatBrushPayloadRef.current = captureFormatBrush(editor.state)
+          }
+          if (bubblePosRef.current !== null) setBubblePos(null)
+          updateFormatBrushMode('locked')
+          onToastRef.current?.('已锁定连续格式刷（按 Esc 或再次点击格式刷退出）', 'info')
+          return
+        }
+        if (formatBrushModeRef.current !== 'off') {
+          updateFormatBrushMode('off')
+          return
+        }
+        formatBrushPayloadRef.current = captureFormatBrush(editor.state)
+        if (bubblePosRef.current !== null) setBubblePos(null)
+        updateFormatBrushMode('once')
+        onToastRef.current?.('格式刷已就绪：框选目标文字或点击单元格即可套用（双击可连续刷）', 'info')
+      },
+      [editor, updateFormatBrushMode]
+    )
+
     useImperativeHandle(
       ref,
       () => {
@@ -3567,6 +3646,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           toggleStrike: () => focusChain()?.toggleStrike().run(),
           toggleCode: () => focusChain()?.toggleCode().run(),
           clearFormatting: () => { if (editor) clearInlineFormatting(editor) },
+          toggleFormatBrush,
           toggleBlockquote: () => applyScopedBlockFormat(editor, 'blockquote'),
           toggleBulletList: () => applyScopedBlockFormat(editor, 'bulletList'),
           toggleOrderedList: () => applyScopedBlockFormat(editor, 'orderedList'),
@@ -4035,7 +4115,9 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
               }
             }
           }}
-          className={`mv-rich-scroll mv-thin-scroll select-text flex-1 min-w-0 h-full overflow-y-auto bg-window relative cursor-text ${
+          className={`mv-rich-scroll mv-thin-scroll select-text flex-1 min-w-0 h-full overflow-y-auto bg-window relative ${
+            formatBrushMode !== 'off' ? 'cursor-copy' : 'cursor-text'
+          } ${
             paragraphFocus ? 'mv-focus-paragraph' : ''
           }`}
         >
@@ -4317,7 +4399,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
 
           {/* Floating Selection Formatting Bubble (z-50: safely below modals z-70) */}
           <SelectionBubble
-            position={slashMenu || wikiMenu || linkPopover ? null : bubblePos}
+            position={slashMenu || wikiMenu || linkPopover || formatBrushMode !== 'off' ? null : bubblePos}
             active={activeFormat}
             plugins={selectionPlugins}
             onToggleHeading={() => applyScopedBlockFormat(editor, 'h2')}
@@ -4330,6 +4412,8 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             onSetTextBg={(bg) => { if (editor) applyTextBackground(editor, bg) }}
             onToggleCode={() => { focusEditorWithoutScroll(editor); editor?.chain().focus(null, { scrollIntoView: false }).toggleCode().run() }}
             onClearFormatting={() => { if (editor) clearInlineFormatting(editor) }}
+            formatBrushActive={formatBrushMode !== 'off'}
+            onToggleFormatBrush={toggleFormatBrush}
             onOpenLink={openLinkEditor}
             onSaveSnippet={
               onSaveSelectionAsSnippet && !note.isDeleted && !note.isLocked
@@ -4494,6 +4578,40 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                     onSelectFg={(color) => applyTextColor(editor, color, { preferTableCell: true })}
                     onSelectBg={(bg) => applyTextBackground(editor, bg, { preferTableCell: true })}
                   />
+                </ToolbarGroup>
+                <ToolbarGroup className="border-l border-separator pl-1.5">
+                  <IconButton
+                    size="xs"
+                    label="复制表格（可直接粘贴到 Excel / 飞书）"
+                    onClick={() => {
+                      const model = extractActiveTableExportModel(editor.state)
+                      if (!model) return
+                      void copyTableForSpreadsheet(model).then((ok) => {
+                        onToastRef.current?.(
+                          ok ? '已复制表格，可直接粘贴到 Excel / 飞书' : '复制表格失败',
+                          ok ? 'success' : 'error'
+                        )
+                      })
+                    }}
+                  >
+                    <Copy strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton
+                    size="xs"
+                    label="复制表格为高清图片（可直接粘贴发微信）"
+                    onClick={() => {
+                      const model = extractActiveTableExportModel(editor.state)
+                      if (!model) return
+                      void copyTableAsCardImage(model).then((ok) => {
+                        onToastRef.current?.(
+                          ok ? '已复制表格高清卡片图，可直接粘贴发微信' : '生成表格图片失败',
+                          ok ? 'success' : 'error'
+                        )
+                      })
+                    }}
+                  >
+                    <ImageIcon strokeWidth={1.75} />
+                  </IconButton>
                 </ToolbarGroup>
                 <ToolbarGroup className="border-l border-separator pl-1.5">
                   <Button variant="danger" size="xs" title="删除当前行" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).deleteRow().run() }}>删行</Button>

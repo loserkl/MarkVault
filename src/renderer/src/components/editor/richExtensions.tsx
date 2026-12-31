@@ -53,6 +53,7 @@ import {
   Maximize2,
   Minimize2,
   Pencil,
+  PenTool,
   Wand2,
   WrapText,
   CornerDownLeft,
@@ -90,6 +91,9 @@ import {
 } from '../../utils/flowchartCodec'
 const FlowchartCanvasModal = lazy(() =>
   import('./FlowchartCanvasModal').then((m) => ({ default: m.FlowchartCanvasModal }))
+)
+const LazyImageAnnotateModal = lazy(() =>
+  import('./ImageAnnotateModal').then((m) => ({ default: m.ImageAnnotateModal }))
 )
 import {
   CODE_LANGUAGES,
@@ -3023,7 +3027,8 @@ function sanitizeImageWidthAttr(raw: string | null): string | null {
 }
 
 const createVaultImageView = (
-  onOpenImageLightbox: (src: string) => void
+  onOpenImageLightbox: (src: string) => void,
+  onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
 ): React.FC<NodeViewProps> => {
   const VaultImageView: React.FC<NodeViewProps> = React.memo(({
     node,
@@ -3043,6 +3048,7 @@ const createVaultImageView = (
     const isEditable = useContext(EditorEditableContext)
 
     const [editingCaption, setEditingCaption] = useState(false)
+    const [annotating, setAnnotating] = useState(false)
     const [captionDraft, setCaptionDraft] = useState(rawAlt)
     const [dragWidthPct, setDragWidthPct] = useState<number | null>(null)
     const resizeCleanupRef = useRef<(() => void) | null>(null)
@@ -3062,6 +3068,7 @@ const createVaultImageView = (
 
     useEffect(() => {
       setEditingCaption(false)
+      setAnnotating(false)
       setDragWidthPct(null)
       resizeCleanupRef.current?.()
     }, [noteId])
@@ -3289,6 +3296,21 @@ const createVaultImageView = (
               <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
             </IconButton>
           )}
+          {isEditable && resolvedSrc && (
+            <Button variant="plain" size="xs"
+              type="button"
+              aria-label="标注与打码图片"
+              title="框选重点、画箭头、写说明或马赛克打码"
+              onClick={(e) => {
+                e.stopPropagation()
+                setAnnotating(true)
+              }}
+              className="px-2 rounded-md text-caption"
+            >
+              <PenTool className="w-3 h-3" strokeWidth={1.75} />
+              <span>标注</span>
+            </Button>
+          )}
           {isEditable && (
             <Button variant="plain" size="xs"
               type="button"
@@ -3372,13 +3394,37 @@ const createVaultImageView = (
             )}
           </span>
         )}
+        {annotating && isEditable && resolvedSrc && (
+          <Suspense fallback={null}>
+            <LazyImageAnnotateModal
+              open={annotating}
+              imageSrc={resolvedSrc}
+              onClose={() => setAnnotating(false)}
+              onSaveAnnotatedPng={async (base64Png) => {
+                const baseName =
+                  rawAlt && !isAutoImageFilename(rawAlt)
+                    ? `${rawAlt.replace(/[\\/:*?"<>|]/g, '_')}-annotated.png`
+                    : 'annotated-image.png'
+                const saved = await window.api.saveAttachmentBuffer(base64Png, baseName, 'image/png')
+                updateAttributes({
+                  src: resolveVaultAssetUrl(saved.relPath),
+                  rawSrc: saved.relPath
+                })
+                onToast?.(`已保存标注图片（支持 ${formatShortcut('Mod+Z')} 一次撤销）`, 'success')
+              }}
+            />
+          </Suspense>
+        )}
       </NodeViewWrapper>
     )
   })
   return VaultImageView
 }
 
-export function createVaultImageExtension(onOpenImageLightbox: (src: string) => void) {
+export function createVaultImageExtension(
+  onOpenImageLightbox: (src: string) => void,
+  onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
+) {
   return Image.extend({
     addAttributes() {
       return {
@@ -3408,7 +3454,7 @@ export function createVaultImageExtension(onOpenImageLightbox: (src: string) => 
       }
     },
     addNodeView() {
-      return ReactNodeViewRenderer(createVaultImageView(onOpenImageLightbox), {
+      return ReactNodeViewRenderer(createVaultImageView(onOpenImageLightbox, onToast), {
         stopEvent: stopInteractiveNodeViewEvent
       })
     }
@@ -3631,7 +3677,7 @@ export function createRichEditorExtensions(callbacks: RichEditorCallbacks) {
     AutoTocBlockExtension,
     createWikiLinkExtension(callbacks.onOpenWikiLink),
     createAutoNoteLinkExtension(callbacks.onOpenWikiLink, callbacks.getAutoNoteLinkMatcher),
-    createVaultImageExtension(callbacks.onOpenImageLightbox),
+    createVaultImageExtension(callbacks.onOpenImageLightbox, callbacks.onToast),
     TaskList,
     TaskItem.configure({ nested: true }),
     NoteTable,

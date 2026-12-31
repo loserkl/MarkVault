@@ -2,12 +2,18 @@
  * 基于 CodeMirror 6 的源码分屏 Markdown 编辑器组件。
  * 作者：Xuesong Tang
  */
-import React, { forwardRef, memo, useImperativeHandle, useMemo, useRef } from 'react'
+import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { EditorView } from '@codemirror/view'
 import { undo, redo } from '@codemirror/commands'
 import { openSearchPanel } from '@codemirror/search'
 import type { Note } from '@shared/types'
-import { applyColorToMarkdownSnippet, stripInlineFormattingFromMarkdown } from '@shared/noteColors'
+import {
+  applyColorToMarkdownSnippet,
+  applyFormatBrushToMarkdown,
+  extractFormatBrushFromMarkdown,
+  stripInlineFormattingFromMarkdown,
+  type MarkdownFormatBrushSpec
+} from '@shared/noteColors'
 import { findSectionAtOffset, type EditorCursorContextSnapshot } from '../../utils/aiContext'
 import { SelectionBubble, type SelectionAiAction, type SelectionPluginOption } from './SelectionBubble'
 import type {
@@ -40,6 +46,7 @@ export interface SplitCodeEditorHandle {
   wrap: (before: string, after?: string, placeholderText?: string) => void
   applyColor: (patch: { fg?: string | null; bg?: string | null }) => void
   clearFormatting: () => void
+  toggleFormatBrush: (lockContinuous?: boolean) => void
   linePrefix: (prefix: string) => void
   insertCodeBlock: (lang?: string) => void
   insertTextAtCursor: (text: string, replaceFrom?: number, replaceTo?: number) => void
@@ -76,6 +83,7 @@ interface SplitCodeEditorProps {
   onOpenPluginCenter?: () => void
   onOpenSnippetPicker?: (anchor: EditorCursorAnchor) => void
   onSaveSelectionAsSnippet?: (payload: SaveSelectionSnippetPayload) => void
+  onFormatBrushModeChange?: (mode: 'off' | 'once' | 'locked') => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
@@ -96,6 +104,7 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
       onOpenPluginCenter,
       onOpenSnippetPicker,
       onSaveSelectionAsSnippet,
+      onFormatBrushModeChange,
       onToast
     },
     ref
@@ -126,6 +135,21 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
     >(() => ({ status: 'no-headings', count: 0 }))
     const onToastRef = useRef(onToast)
     onToastRef.current = onToast
+    const onFormatBrushModeChangeRef = useRef(onFormatBrushModeChange)
+    onFormatBrushModeChangeRef.current = onFormatBrushModeChange
+    const [formatBrushMode, setFormatBrushMode] = useState<'off' | 'once' | 'locked'>('off')
+    const formatBrushModeRef = useRef<'off' | 'once' | 'locked'>('off')
+    const formatBrushPayloadRef = useRef<MarkdownFormatBrushSpec | null>(null)
+    const isPointerSelectingRef = useRef(false)
+
+    const updateFormatBrushMode = useCallback((nextMode: 'off' | 'once' | 'locked') => {
+      formatBrushModeRef.current = nextMode
+      if (nextMode === 'off') {
+        formatBrushPayloadRef.current = null
+      }
+      setFormatBrushMode((prev) => (prev === nextMode ? prev : nextMode))
+      onFormatBrushModeChangeRef.current?.(nextMode)
+    }, [])
     const slashCommands = useMemo(
       () =>
         createSlashCommands({
@@ -191,6 +215,103 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
     })
 
     const slashGroups = useMemo(() => slashMenu ? filterSlashGroups(slashCommands, slashMenu.query) : [], [slashMenu, slashCommands])
+
+    const captureCurrentMarkdownBrush = useCallback((): MarkdownFormatBrushSpec => {
+      const view = viewRef.current
+      if (!view) return {}
+      const { from, to } = view.state.selection.main
+      if (from < to) {
+        return extractFormatBrushFromMarkdown(view.state.sliceDoc(from, to))
+      }
+      const line = view.state.doc.lineAt(from)
+      const col = from - line.from
+      const patterns = [
+        /<span\b[^>]*>[\s\S]*?<\/span>/gi,
+        /\*\*[^\n*]+?\*\*|__[^\n_]+?__|~~[^\n~]+?~~|==[^\n=]+?==|<(?:u|ins|mark|strong|b|em|i|s|del)\b[^>]*>[\s\S]*?<\/(?:u|ins|mark|strong|b|em|i|s|del)>|`[^`\n]+`/gi,
+        /(?:^|[^*])\*[^*\n]+\*(?!\*)/g
+      ]
+      let enclosing = ''
+      for (const re of patterns) {
+        let m: RegExpExecArray | null
+        while ((m = re.exec(line.text)) !== null) {
+          if (col >= m.index && col <= m.index + m[0].length) {
+            enclosing += ` ${m[0]}`
+          }
+        }
+      }
+      return extractFormatBrushFromMarkdown(enclosing)
+    }, [viewRef])
+
+    const toggleFormatBrush = useCallback(
+      (lockContinuous = false) => {
+        if (noteDeletedRef.current) return
+        if (lockContinuous) {
+          if (!formatBrushPayloadRef.current || formatBrushModeRef.current === 'off') {
+            formatBrushPayloadRef.current = captureCurrentMarkdownBrush()
+          }
+          setSelectionBubble(null)
+          updateFormatBrushMode('locked')
+          onToastRef.current('已锁定连续格式刷（按 Esc 或再次点击格式刷退出）', 'info')
+          return
+        }
+        if (formatBrushModeRef.current !== 'off') {
+          updateFormatBrushMode('off')
+          return
+        }
+        formatBrushPayloadRef.current = captureCurrentMarkdownBrush()
+        setSelectionBubble(null)
+        updateFormatBrushMode('once')
+        onToastRef.current('格式刷已就绪：框选目标源码文本即可套用（双击可连续刷）', 'info')
+      },
+      [captureCurrentMarkdownBrush, setSelectionBubble, updateFormatBrushMode]
+    )
+
+    useEffect(() => {
+      if (formatBrushModeRef.current !== 'off') {
+        updateFormatBrushMode('off')
+      }
+    }, [note.id, updateFormatBrushMode])
+
+    useEffect(() => {
+      if (formatBrushMode === 'off') return
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
+          e.preventDefault()
+          e.stopPropagation()
+          updateFormatBrushMode('off')
+        }
+      }
+      const onMouseUp = () => {
+        if (!isPointerSelectingRef.current) return
+        isPointerSelectingRef.current = false
+        requestAnimationFrame(() => {
+          const view = viewRef.current
+          if (!view || noteDeletedRef.current) return
+          if (formatBrushModeRef.current === 'off' || !formatBrushPayloadRef.current) return
+          const { from, to } = view.state.selection.main
+          if (from >= to) return
+          const selected = view.state.sliceDoc(from, to)
+          const next = applyFormatBrushToMarkdown(selected, formatBrushPayloadRef.current)
+          if (next !== selected) {
+            view.dispatch({
+              changes: { from, to, insert: next },
+              selection: { anchor: from, head: from + next.length }
+            })
+            flushPendingEmitRef.current()
+          }
+          setSelectionBubble(null)
+          if (formatBrushModeRef.current === 'once') {
+            updateFormatBrushMode('off')
+          }
+        })
+      }
+      window.addEventListener('keydown', onKeyDown, true)
+      window.addEventListener('mouseup', onMouseUp, true)
+      return () => {
+        window.removeEventListener('keydown', onKeyDown, true)
+        window.removeEventListener('mouseup', onMouseUp, true)
+      }
+    }, [flushPendingEmitRef, formatBrushMode, setSelectionBubble, updateFormatBrushMode, viewRef])
 
     const cmWrap = (before: string, after = '', placeholderText = '') => {
       if (!viewRef.current) return
@@ -345,6 +466,7 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
           }
           view.focus()
         },
+        toggleFormatBrush: (lockContinuous) => toggleFormatBrush(lockContinuous),
         linePrefix: (prefix) => cmLinePrefix(prefix),
         insertCodeBlock: (lang = 'ts') => {
           if (viewRef.current) insertCodeBlockAtCursor(viewRef.current, lang)
@@ -489,20 +611,27 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
         insertOrUpdateToc: (mode, replaceFrom, replaceTo) =>
           runSplitTocRef.current(mode, replaceFrom, replaceTo)
       }),
-      []
+      [toggleFormatBrush]
     )
 
     return (
       <>
         <div
           ref={cmContainerRef}
-          className="h-full min-w-0 flex-1 basis-1/2 overflow-hidden select-text bg-window border-r border-separator"
+          onMouseDown={(e) => {
+            if (e.button === 0) isPointerSelectingRef.current = true
+          }}
+          className={`h-full min-w-0 flex-1 basis-1/2 overflow-hidden select-text bg-window border-r border-separator ${
+            formatBrushMode !== 'off' ? 'cursor-copy' : ''
+          }`}
         />
         <SelectionBubble
-          position={slashMenu ? null : selectionBubble}
+          position={slashMenu || formatBrushMode !== 'off' ? null : selectionBubble}
           plugins={selectionPlugins}
           onLinePrefix={cmLinePrefix}
           onWrap={cmWrap}
+          formatBrushActive={formatBrushMode !== 'off'}
+          onToggleFormatBrush={toggleFormatBrush}
           onSetTextColor={(fg) => {
             const view = viewRef.current
             if (!view) return

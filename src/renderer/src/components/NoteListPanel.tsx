@@ -113,6 +113,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     onReorderFolders,
     onSortFoldersByName,
     onSelectNote,
+    onOpenNoteBeside,
     onFocusEditor,
     onCreateNote,
     onCreateSecretNote,
@@ -1969,6 +1970,10 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               <NoteMenuItems note={targetNote} context={{
                 open: () => onSelectNote(targetNote.id, true),
                 openInTab: () => onSelectNote(targetNote.id),
+                openBeside:
+                  onOpenNoteBeside && targetNote.noteKind !== 'secret'
+                    ? () => onOpenNoteBeside(targetNote.id)
+                    : undefined,
                 createNote: () => {
                   if (targetNote.folderId) expandFolder(targetNote.folderId)
                   onCreateNote(targetNote.folderId ?? null)

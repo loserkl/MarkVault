@@ -7,6 +7,8 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  Copy,
+  FileSymlink,
   ListTree,
   MoreHorizontal,
   Search
@@ -35,6 +37,8 @@ interface OutlinePanelProps {
   embedded?: boolean
   onJumpHeading: (heading: TocHeading, index: number) => void
   onMoveSection?: (headingIndex: number, direction: SectionMoveDirection) => void
+  onCopySectionContent?: (headingIndex: number, heading: TocHeading) => void
+  onCopySectionLink?: (heading: TocHeading) => void
 }
 
 function highlightFilterTokens(text: string, query: string): React.ReactNode {
@@ -69,7 +73,9 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
     canMoveSections = false,
     embedded = false,
     onJumpHeading,
-    onMoveSection
+    onMoveSection,
+    onCopySectionContent,
+    onCopySectionLink
   }) => {
     const [collapsedIndices, setCollapsedIndices] = useState<Set<number>>(() => new Set())
     const [filterQuery, setFilterQuery] = useState('')
@@ -98,6 +104,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
       [treeNodes]
     )
     const sectionActionsEnabled = Boolean(canMoveSections && onMoveSection)
+    const hasHeadingMenu = Boolean(sectionActionsEnabled || onCopySectionContent || onCopySectionLink)
 
     useEffect(() => {
       if (!sectionActionsEnabled) setActionMenu(null)
@@ -315,7 +322,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                     style={{ paddingLeft: `${indentPx}px` }}
                     data-active={isActive}
                     onContextMenu={
-                      sectionActionsEnabled
+                      hasHeadingMenu
                         ? (e) => {
                             e.preventDefault()
                             setActionMenu({
@@ -357,7 +364,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                       type="button"
                       data-composite-row
                       title={
-                        sectionActionsEnabled
+                        hasHeadingMenu
                           ? `${node.heading.text}（右键章节操作）`
                           : node.heading.text
                       }
@@ -398,7 +405,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                       )}
                     </button>
 
-                    {sectionActionsEnabled && (
+                    {hasHeadingMenu && (
                       <div
                         className={`absolute right-1 top-1/2 -translate-y-1/2 rounded-md bg-window/95 border border-separator/70 shadow-xs transition-opacity ${
                           actionMenu?.index === node.index
@@ -434,27 +441,45 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
         </div>
 
         <PortalMenu
-          open={Boolean(sectionActionsEnabled && actionMenu && moveAvailability[actionMenu.index])}
+          open={Boolean(hasHeadingMenu && actionMenu && headings[actionMenu.index])}
           anchorEl={actionMenu?.anchorEl}
           point={actionMenu?.point}
           align="right"
-          widthClass="w-36"
+          widthClass="w-44"
           onClose={() => setActionMenu(null)}
         >
-          {actionMenu && moveAvailability[actionMenu.index] && (
+          {actionMenu && headings[actionMenu.index] && (
             <>
-              <MenuItem
-                icon={<ArrowUp className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                label="上移一节"
-                disabled={!moveAvailability[actionMenu.index].canMoveUp}
-                onSelect={() => onMoveSection?.(actionMenu.index, 'up')}
-              />
-              <MenuItem
-                icon={<ArrowDown className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                label="下移一节"
-                disabled={!moveAvailability[actionMenu.index].canMoveDown}
-                onSelect={() => onMoveSection?.(actionMenu.index, 'down')}
-              />
+              {onCopySectionContent && (
+                <MenuItem
+                  icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  label="复制本节全部内容"
+                  onSelect={() => onCopySectionContent(actionMenu.index, headings[actionMenu.index])}
+                />
+              )}
+              {onCopySectionLink && (
+                <MenuItem
+                  icon={<FileSymlink className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  label="复制章节双链"
+                  onSelect={() => onCopySectionLink(headings[actionMenu.index])}
+                />
+              )}
+              {sectionActionsEnabled && moveAvailability[actionMenu.index] && (
+                <>
+                  <MenuItem
+                    icon={<ArrowUp className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    label="上移一节"
+                    disabled={!moveAvailability[actionMenu.index].canMoveUp}
+                    onSelect={() => onMoveSection?.(actionMenu.index, 'up')}
+                  />
+                  <MenuItem
+                    icon={<ArrowDown className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    label="下移一节"
+                    disabled={!moveAvailability[actionMenu.index].canMoveDown}
+                    onSelect={() => onMoveSection?.(actionMenu.index, 'down')}
+                  />
+                </>
+              )}
             </>
           )}
         </PortalMenu>
