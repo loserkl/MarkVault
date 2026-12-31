@@ -63,7 +63,7 @@
 | :---: | :---: |
 | ![首页工作台](./docs/screenshots/02-home-workbench.png) | ![流程图画布](./docs/screenshots/13-flowchart-canvas.png) |
 
-| 自定义软件背景图<br><sub>可以换自己喜欢的壁纸，调节显示强度和模糊度</sub> | 深色主题<br><sub>内置浅色、深色、纯黑白等多套主题自由切换</sub> |
+| 自定义软件背景图<br><sub>支持上传壁纸并调节透明度和磨砂模糊度（示例壁纸：[浅色丝绸](./docs/wallpapers/frosted-silk-light.jpg) · [深色极光](./docs/wallpapers/obsidian-aurora-dark.jpg)）</sub> | 深色主题（搭配磨砂背景）<br><sub>内置浅色、深色、纯黑白等多套主题，叠上暗色壁纸也保持文字清晰</sub> |
 | :---: | :---: |
 | ![自定义背景](./docs/screenshots/14-custom-background.png) | ![深色主题](./docs/screenshots/05-dark-mode.png) |
 
