@@ -289,13 +289,16 @@ export async function copyTableAsCardImage(model: TableExportModel): Promise<boo
   const tableH = rowHeights.reduce((a, b) => a + b, 0)
   const totalW = tableW + outerPad * 2
   const totalH = tableH + outerPad * 2
+  probe.width = 0
+  probe.height = 0
 
+  const effectiveScale = Math.max(1, Math.min(scale, 8192 / Math.max(totalW, totalH, 1)))
   const canvas = document.createElement('canvas')
-  canvas.width = Math.round(totalW * scale)
-  canvas.height = Math.round(totalH * scale)
+  canvas.width = Math.round(totalW * effectiveScale)
+  canvas.height = Math.round(totalH * effectiveScale)
   const ctx = canvas.getContext('2d')
   if (!ctx) return false
-  ctx.scale(scale, scale)
+  ctx.scale(effectiveScale, effectiveScale)
 
   // Clean light presentation backdrop (readable across both light & dark WeChat chat bubbles)
   ctx.fillStyle = '#f8fafc'
@@ -387,6 +390,8 @@ export async function copyTableAsCardImage(model: TableExportModel): Promise<boo
   ctx.stroke()
 
   const dataUrl = canvas.toDataURL('image/png')
+  canvas.width = 0
+  canvas.height = 0
   if (typeof window !== 'undefined' && typeof window.api?.writeClipboardImage === 'function') {
     return window.api.writeClipboardImage(dataUrl)
   }

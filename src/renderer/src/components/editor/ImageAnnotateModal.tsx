@@ -32,6 +32,7 @@ export const ImageAnnotateModal: React.FC<ImageAnnotateModalProps> = ({
   const [saving, setSaving] = useState(false)
   const [loadedImg, setLoadedImg] = useState<HTMLImageElement | null>(null)
   const [loadError, setLoadError] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const dragStartRef = useRef<{ nx: number; ny: number } | null>(null)
@@ -43,6 +44,7 @@ export const ImageAnnotateModal: React.FC<ImageAnnotateModalProps> = ({
       setDraft(null)
       setTextPrompt(null)
       setLoadError(false)
+      setSaveError(null)
       return
     }
     let active = true
@@ -104,35 +106,43 @@ export const ImageAnnotateModal: React.FC<ImageAnnotateModalProps> = ({
 
   const handleSave = async () => {
     if (!loadedImg || saving) return
-    if (textPrompt?.value.trim()) {
-      commitTextPrompt()
-    }
-    if (items.length === 0 && !textPrompt?.value.trim()) {
+    const pendingText = textPrompt?.value.trim()
+      ? {
+          id: `ann-${Date.now()}-${items.length}`,
+          tool: 'text' as const,
+          colorHex,
+          x1: textPrompt.nx,
+          y1: textPrompt.ny,
+          x2: textPrompt.nx,
+          y2: textPrompt.ny,
+          text: textPrompt.value.trim()
+        }
+      : null
+    const finalItems = pendingText ? [...items, pendingText] : items
+    if (finalItems.length === 0) {
       onClose()
       return
     }
+    if (pendingText) {
+      setItems(finalItems)
+      setTextPrompt(null)
+    }
     setSaving(true)
+    setSaveError(null)
     try {
-      const finalItems =
-        textPrompt && textPrompt.value.trim()
-          ? [
-              ...items,
-              {
-                id: `ann-${Date.now()}`,
-                tool: 'text' as const,
-                colorHex,
-                x1: textPrompt.nx,
-                y1: textPrompt.ny,
-                x2: textPrompt.nx,
-                y2: textPrompt.ny,
-                text: textPrompt.value.trim()
-              }
-            ]
-          : items
       const base64 = exportAnnotatedPngBase64(loadedImg, finalItems)
-      if (!base64) return
+      if (!base64) {
+        setSaveError('导出标注图片失败，请重试')
+        return
+      }
       await onSaveAnnotatedPng(base64)
       onClose()
+    } catch (err) {
+      setSaveError(
+        err instanceof Error && /tainted|cross-origin|security/i.test(err.message)
+          ? '该外部远程图片禁止跨域绘制，请先将图片保存到本地笔记后再标注'
+          : `保存失败：${err instanceof Error ? err.message : String(err)}`
+      )
     } finally {
       setSaving(false)
     }
@@ -148,10 +158,10 @@ export const ImageAnnotateModal: React.FC<ImageAnnotateModalProps> = ({
       onClose={onClose}
       footer={
         <div className="flex items-center justify-between gap-3 w-full">
-          <span className="text-caption text-tertiary">
-            已添加 {items.length} 处标注
+          <span className={`text-caption truncate ${saveError ? 'text-danger' : 'text-tertiary'}`}>
+            {saveError || `已添加 ${items.length} 处标注`}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <Button variant="secondary" size="sm" onClick={onClose} disabled={saving}>
               取消
             </Button>
@@ -363,6 +373,17 @@ export const ImageAnnotateModal: React.FC<ImageAnnotateModalProps> = ({
                     y2: pt.ny
                   }
                 ])
+              }}
+              onPointerCancel={(e) => {
+                dragStartRef.current = null
+                setDraft(null)
+                try {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId)
+                  }
+                } catch {
+                  // ignore
+                }
               }}
               className="max-w-full max-h-[58vh] w-auto h-auto rounded-lg shadow-card cursor-crosshair select-none"
             />

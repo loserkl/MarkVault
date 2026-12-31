@@ -137,7 +137,9 @@ function drawTextItem(
   y: number,
   text: string,
   colorHex: string,
-  scaleUnit: number
+  scaleUnit: number,
+  canvasW: number,
+  canvasH: number
 ): void {
   const clean = (text || '').trim()
   if (!clean) return
@@ -158,6 +160,9 @@ function drawTextItem(
   const lineH = Math.round(fontSize * 1.32)
   const boxW = maxW + padX * 2
   const boxH = lines.length * lineH + padY * 2
+  const margin = Math.max(4, Math.round(scaleUnit * 4))
+  const bx = Math.max(margin, Math.min(x, Math.max(margin, canvasW - boxW - margin)))
+  const by = Math.max(margin, Math.min(y, Math.max(margin, canvasH - boxH - margin)))
   const r = Math.min(6 * scaleUnit, boxH / 2)
 
   ctx.fillStyle = 'rgba(15, 23, 42, 0.84)'
@@ -165,11 +170,11 @@ function drawTextItem(
   ctx.lineWidth = Math.max(1.5, scaleUnit * 1.75)
 
   ctx.beginPath()
-  ctx.moveTo(x + r, y)
-  ctx.arcTo(x + boxW, y, x + boxW, y + boxH, r)
-  ctx.arcTo(x + boxW, y + boxH, x, y + boxH, r)
-  ctx.arcTo(x, y + boxH, x, y, r)
-  ctx.arcTo(x, y, x + boxW, y, r)
+  ctx.moveTo(bx + r, by)
+  ctx.arcTo(bx + boxW, by, bx + boxW, by + boxH, r)
+  ctx.arcTo(bx + boxW, by + boxH, bx, by + boxH, r)
+  ctx.arcTo(bx, by + boxH, bx, by, r)
+  ctx.arcTo(bx, by, bx + boxW, by, r)
   ctx.closePath()
   ctx.fill()
   ctx.stroke()
@@ -177,7 +182,7 @@ function drawTextItem(
   ctx.fillStyle = '#ffffff'
   ctx.textBaseline = 'top'
   for (let i = 0; i < lines.length; i++) {
-    ctx.fillText(lines[i], x + padX, y + padY + i * lineH + Math.round(fontSize * 0.1))
+    ctx.fillText(lines[i], bx + padX, by + padY + i * lineH + Math.round(fontSize * 0.1))
   }
   ctx.restore()
 }
@@ -241,7 +246,7 @@ export function renderImageWithAnnotations(
     } else if (item.tool === 'arrow') {
       drawArrowItem(ctx, x1, y1, x2, y2, item.colorHex, strokeW)
     } else if (item.tool === 'text' && item.text) {
-      drawTextItem(ctx, x1, y1, item.text, item.colorHex, scaleUnit)
+      drawTextItem(ctx, x1, y1, item.text, item.colorHex, scaleUnit, targetWidth, targetHeight)
     }
   }
 }
@@ -255,8 +260,13 @@ export function exportAnnotatedPngBase64(
   const natH = img.naturalHeight || img.height
   if (!natW || !natH) return null
   const out = document.createElement('canvas')
-  renderImageWithAnnotations(out, img, items, null, natW, natH)
-  const dataUrl = out.toDataURL('image/png')
-  const prefix = 'data:image/png;base64,'
-  return dataUrl.startsWith(prefix) ? dataUrl.slice(prefix.length) : null
+  try {
+    renderImageWithAnnotations(out, img, items, null, natW, natH)
+    const dataUrl = out.toDataURL('image/png')
+    const prefix = 'data:image/png;base64,'
+    return dataUrl.startsWith(prefix) ? dataUrl.slice(prefix.length) : null
+  } finally {
+    out.width = 0
+    out.height = 0
+  }
 }

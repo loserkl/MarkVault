@@ -3593,6 +3593,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     const toggleFormatBrush = useCallback(
       (lockContinuous = false) => {
         if (!editor || editor.isDestroyed || !editor.isEditable) return
+        isPointerDraggingRef.current = false
         if (lockContinuous) {
           if (!formatBrushPayloadRef.current || formatBrushModeRef.current === 'off') {
             formatBrushPayloadRef.current = captureFormatBrush(editor.state)
@@ -3613,6 +3614,12 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       },
       [editor, updateFormatBrushMode]
     )
+
+    useEffect(() => {
+      if (note.isDeleted && formatBrushModeRef.current !== 'off') {
+        updateFormatBrushMode('off')
+      }
+    }, [note.isDeleted, updateFormatBrushMode])
 
     useImperativeHandle(
       ref,

@@ -2939,8 +2939,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   noteTitles={vaultNoteTitles}
                   fontClass={editorFontClass}
                   fontSize={fontSize}
+                  docZoomScale={docZoom / CONTENT_ZOOM.normal}
                   onOpenInMain={onOpenReferenceInMain}
                   onNavigateWikiLink={onNavigateReferenceWikiLink}
+                  onOpenImageLightbox={setLightboxSrc}
+                  onOpenMermaidLightbox={setMermaidLightbox}
                   onClose={onCloseReferenceNote}
                 />
               </React.Suspense>

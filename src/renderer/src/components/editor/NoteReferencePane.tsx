@@ -1,9 +1,10 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react'
-import { Columns2, ExternalLink } from 'lucide-react'
+import { Columns2, ExternalLink, FileText } from 'lucide-react'
 import type { Note } from '@shared/types'
 import type { TocHeading } from '../../utils/markdown'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
-import { CloseButton, DropdownSelect, IconButton, type DropdownOption } from '../../ui'
+import { Button, CloseButton, DropdownSelect, EmptyState, IconButton, type DropdownOption } from '../../ui'
+import type { MermaidLightboxPayload } from './MermaidLightboxModal'
 import { PreviewPane, type PreviewPaneHandle } from './PreviewPane'
 
 interface NoteReferencePaneProps {
@@ -12,8 +13,11 @@ interface NoteReferencePaneProps {
   noteTitles?: readonly string[]
   fontClass: string
   fontSize: number
+  docZoomScale?: number
   onOpenInMain: (noteId: string) => void
   onNavigateWikiLink: (title: string, openInMain: boolean) => void
+  onOpenImageLightbox?: (src: string) => void
+  onOpenMermaidLightbox?: (payload: MermaidLightboxPayload) => void
   onClose: () => void
 }
 
@@ -24,8 +28,11 @@ export const NoteReferencePane: React.FC<NoteReferencePaneProps> = React.memo(
     noteTitles,
     fontClass,
     fontSize,
+    docZoomScale = 1,
     onOpenInMain,
     onNavigateWikiLink,
+    onOpenImageLightbox,
+    onOpenMermaidLightbox,
     onClose
   }) => {
     const previewRef = useRef<HTMLDivElement | null>(null)
@@ -55,6 +62,12 @@ export const NoteReferencePane: React.FC<NoteReferencePaneProps> = React.memo(
         }
         const target = e.target as HTMLElement | null
         if (!target) return
+
+        // Prevent read-only task checkboxes from toggling fake unsaved DOM checked state
+        if (target.tagName === 'INPUT' && target.getAttribute('type') === 'checkbox') {
+          e.preventDefault()
+          return
+        }
 
         const copyBtn = target.closest<HTMLButtonElement>('.code-copy-btn')
         if (copyBtn) {
@@ -122,9 +135,40 @@ export const NoteReferencePane: React.FC<NoteReferencePaneProps> = React.memo(
           if (/^(https?:\/\/|mailto:)/i.test(href)) {
             window.open(href, '_blank')
           }
+          return
+        }
+
+        const mermaidBlock = target.closest<HTMLElement>('.mermaid-block.mermaid-rendered')
+        if (mermaidBlock && onOpenMermaidLightbox) {
+          const svg = mermaidBlock.querySelector('svg')
+          if (svg) {
+            const encoded = mermaidBlock.getAttribute('data-mermaid') ?? ''
+            let decoded = ''
+            try {
+              decoded = decodeURIComponent(encoded)
+            } catch {
+              decoded = encoded
+            }
+            onOpenMermaidLightbox({
+              code: decoded,
+              svgHtml: svg.outerHTML,
+              isDark,
+              title: `${note.title || '对照笔记'} · 流程图预览`
+            })
+            return
+          }
+        }
+
+        if (
+          target.tagName === 'IMG' &&
+          onOpenImageLightbox &&
+          (target.classList.contains('md-zoomable-img') || Boolean(target.closest('.markdown-preview')))
+        ) {
+          const src = target.getAttribute('src')
+          if (src) onOpenImageLightbox(src)
         }
       },
-      [headings, onNavigateWikiLink]
+      [headings, isDark, note.title, onNavigateWikiLink, onOpenImageLightbox, onOpenMermaidLightbox]
     )
 
     return (
@@ -177,28 +221,47 @@ export const NoteReferencePane: React.FC<NoteReferencePaneProps> = React.memo(
 
         <div
           className={`flex-1 min-h-0 flex flex-col overflow-hidden ${fontClass}`}
-          style={{ ['--mv-font-size' as string]: `${fontSize}px` }}
+          style={{
+            ['--mv-font-size' as string]: `${fontSize}px`,
+            ['--mv-doc-zoom' as string]: docZoomScale
+          }}
         >
-          <PreviewPane
-            ref={paneHandleRef}
-            note={note}
-            active
-            isDark={isDark}
-            isSplit
-            noteTitles={noteTitles}
-            previewRef={previewRef}
-            heading={
-              <header className="mb-4 pb-3 border-b border-separator/70">
-                <h1 className="text-title font-semibold text-primary break-words">
-                  {note.title || '无标题'}
-                </h1>
-              </header>
-            }
-            onClick={handlePreviewClick}
-            onOpenTemplates={() => undefined}
-            onOpenTableModal={() => undefined}
-            onHeadingsChange={handleHeadingsChange}
-          />
+          {!note.contentMd.trim() ? (
+            <div className="flex-1 flex items-center justify-center p-6">
+              <EmptyState
+                compact
+                icon={<FileText className="w-8 h-8" strokeWidth={1.75} />}
+                title="此笔记暂无正文"
+                description="可在主编辑器中打开并开始编写内容"
+                actions={
+                  <Button variant="secondary" size="sm" onClick={() => onOpenInMain(note.id)}>
+                    在主编辑器中打开
+                  </Button>
+                }
+              />
+            </div>
+          ) : (
+            <PreviewPane
+              ref={paneHandleRef}
+              note={note}
+              active
+              isDark={isDark}
+              isSplit
+              noteTitles={noteTitles}
+              previewRef={previewRef}
+              heading={
+                <header className="pt-5 mb-4 pb-3 border-b border-separator/70">
+                  <h1 className="text-title font-semibold text-primary break-words">
+                    {note.title || '无标题'}
+                  </h1>
+                </header>
+              }
+              onClick={handlePreviewClick}
+              onOpenTemplates={() => undefined}
+              onOpenTableModal={() => undefined}
+              onHeadingsChange={handleHeadingsChange}
+            />
+          )}
         </div>
       </aside>
     )

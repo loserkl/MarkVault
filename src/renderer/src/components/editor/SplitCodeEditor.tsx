@@ -144,6 +144,7 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
 
     const updateFormatBrushMode = useCallback((nextMode: 'off' | 'once' | 'locked') => {
       formatBrushModeRef.current = nextMode
+      isPointerSelectingRef.current = false
       if (nextMode === 'off') {
         formatBrushPayloadRef.current = null
       }
@@ -270,7 +271,7 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
       if (formatBrushModeRef.current !== 'off') {
         updateFormatBrushMode('off')
       }
-    }, [note.id, updateFormatBrushMode])
+    }, [note.id, note.isDeleted, updateFormatBrushMode])
 
     useEffect(() => {
       if (formatBrushMode === 'off') return
@@ -619,7 +620,9 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
         <div
           ref={cmContainerRef}
           onMouseDown={(e) => {
-            if (e.button === 0) isPointerSelectingRef.current = true
+            if (e.button === 0 && formatBrushModeRef.current !== 'off') {
+              isPointerSelectingRef.current = true
+            }
           }}
           className={`h-full min-w-0 flex-1 basis-1/2 overflow-hidden select-text bg-window border-r border-separator ${
             formatBrushMode !== 'off' ? 'cursor-copy' : ''
