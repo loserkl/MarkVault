@@ -1,6 +1,7 @@
 import { Extension, type Editor } from '@tiptap/core'
 import { Fragment, type Node as PMNode } from '@tiptap/pm/model'
 import { type EditorState, Selection, TextSelection, type Transaction } from '@tiptap/pm/state'
+import { normalizeNoteColorValue } from '@shared/noteColors'
 
 const CARD_CONTAINERS = ['callout', 'detailsBlock'] as const
 const ENTER_CONTAINED_BLOCKS = [
@@ -695,6 +696,163 @@ export function getActiveTableColumnAlignment(editor: Editor): 'left' | 'center'
   const align = state.selection.$from.node(cellDepth).attrs.textAlign
   if (align === 'left' || align === 'center' || align === 'right') return align
   return null
+}
+
+interface CellSelectionLike {
+  forEachCell: (fn: (node: PMNode, pos: number) => void) => void
+}
+
+export function isTableCellSelection(
+  selection: Selection
+): selection is Selection & CellSelectionLike {
+  return (
+    '$anchorCell' in selection &&
+    '$headCell' in selection &&
+    typeof (selection as unknown as { forEachCell?: unknown }).forEachCell === 'function'
+  )
+}
+
+function collectSelectedTableCells(state: EditorState): Array<{ node: PMNode; pos: number }> {
+  const { selection } = state
+  if (isTableCellSelection(selection)) {
+    const cells: Array<{ node: PMNode; pos: number }> = []
+    selection.forEachCell((node, pos) => {
+      cells.push({ node, pos })
+    })
+    return cells
+  }
+  const cellDepth = findAncestorDepth(state, ['tableCell', 'tableHeader'])
+  if (cellDepth < 0) return []
+  const pos = selection.$from.before(cellDepth)
+  const node = selection.$from.node(cellDepth)
+  return [{ node, pos }]
+}
+
+/** Reads the active table cell's background color (first cell when multiple cells are selected). */
+export function getActiveTableCellBg(state: EditorState): string | null {
+  const cells = collectSelectedTableCells(state)
+  if (cells.length === 0) return null
+  return normalizeNoteColorValue(cells[0].node.attrs.cellBg, 'bg')
+}
+
+/** Reads the first text node's foreground color inside a CellSelection (for toolbar indicator). */
+export function getActiveTableCellTextColor(state: EditorState): string | null {
+  const cells = collectSelectedTableCells(state)
+  if (cells.length === 0) return null
+  let found: string | null = null
+  cells[0].node.descendants((child) => {
+    if (found) return false
+    if (child.isText && child.text) {
+      const m = child.marks.find((mark) => mark.type.name === 'textColor')
+      if (m) found = normalizeNoteColorValue(m.attrs.color, 'fg')
+      return false
+    }
+    return true
+  })
+  return found
+}
+
+/**
+ * Applies or clears text foreground color across the active TextSelection or Table CellSelection
+ * (or the entire active table cell when invoked from the Table Toolbar with collapsed caret).
+ */
+export function applyTextColor(
+  editor: Editor,
+  rawColor: string | null,
+  options?: { preferTableCell?: boolean }
+): boolean {
+  if (editor.isDestroyed || !editor.isEditable) return false
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  const { state } = editor
+  const markType = state.schema.marks.textColor
+  if (!markType) return false
+
+  const color = rawColor ? normalizeNoteColorValue(rawColor, 'fg') : null
+  const mark = color ? markType.create({ color }) : null
+  const { selection } = state
+  const tr = state.tr
+
+  if (isTableCellSelection(selection) || (options?.preferTableCell && selection.empty)) {
+    const cells = collectSelectedTableCells(state)
+    if (cells.length === 0) return false
+    for (const { node, pos } of cells) {
+      const from = pos + 1
+      const to = pos + node.nodeSize - 1
+      if (to <= from) continue
+      if (mark) tr.addMark(from, to, mark)
+      else tr.removeMark(from, to, markType)
+    }
+    view.dispatch(tr)
+    focusViewWithoutScroll(view)
+    return true
+  }
+
+  if (selection.empty) {
+    if (mark) tr.addStoredMark(mark)
+    else tr.removeStoredMark(markType)
+    view.dispatch(tr)
+    focusViewWithoutScroll(view)
+    return true
+  }
+
+  if (mark) tr.addMark(selection.from, selection.to, mark)
+  else tr.removeMark(selection.from, selection.to, markType)
+  view.dispatch(tr)
+  focusViewWithoutScroll(view)
+  return true
+}
+
+/**
+ * Applies or clears background color:
+ * - On Table CellSelection (or when invoked from Table Toolbar): fills whole table cell(s) (`cellBg`).
+ * - On normal text selection: sets/clears inline `textBg` highlight mark.
+ */
+export function applyTextBackground(
+  editor: Editor,
+  rawBg: string | null,
+  options?: { preferTableCell?: boolean }
+): boolean {
+  if (editor.isDestroyed || !editor.isEditable) return false
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  const { state } = editor
+  const bg = rawBg ? normalizeNoteColorValue(rawBg, 'bg') : null
+  const { selection } = state
+  const tr = state.tr
+
+  if (isTableCellSelection(selection) || options?.preferTableCell) {
+    const cells = collectSelectedTableCells(state)
+    if (cells.length === 0) return false
+    let changed = false
+    for (const { node, pos } of cells) {
+      const prev = normalizeNoteColorValue(node.attrs.cellBg, 'bg')
+      if (prev !== bg) {
+        tr.setNodeMarkup(pos, undefined, { ...node.attrs, cellBg: bg })
+        changed = true
+      }
+    }
+    if (changed) view.dispatch(tr)
+    focusViewWithoutScroll(view)
+    return true
+  }
+
+  const markType = state.schema.marks.textBg
+  if (!markType) return false
+  const mark = bg ? markType.create({ bg }) : null
+  if (selection.empty) {
+    if (mark) tr.addStoredMark(mark)
+    else tr.removeStoredMark(markType)
+    view.dispatch(tr)
+    focusViewWithoutScroll(view)
+    return true
+  }
+
+  if (mark) tr.addMark(selection.from, selection.to, mark)
+  else tr.removeMark(selection.from, selection.to, markType)
+  view.dispatch(tr)
+  focusViewWithoutScroll(view)
+  return true
 }
 
 // ==================== Scoped Partial-Selection Block Formatting ====================

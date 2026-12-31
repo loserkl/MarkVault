@@ -31,6 +31,7 @@ import {
   replaceMermaidFencesWithMarkdownImages
 } from '../../shared/mermaidExportMap'
 import { sanitizeNoteHtml, svgMarkupToSafeDataUrl } from '../../shared/noteHtml'
+import { parseColoredSpanOpenTag, resolveDocxHexColor } from '../../shared/noteColors'
 import { stripTableLayoutComments, tableLayoutPlugin } from '../../shared/tableLayout'
 import { formatWikiLinkDisplay, parseWikiLinkRaw } from '../../shared/wikiLinks'
 import {
@@ -2500,6 +2501,12 @@ export function renderNoteToStandaloneHtml(
       padding: 0.08em 0.3em;
       border-radius: 3px;
     }
+    span[data-mv-bg], span[style*="background-color"] {
+      padding: 0.04em 0.22em;
+      border-radius: 3px;
+      box-decoration-break: clone;
+      -webkit-box-decoration-break: clone;
+    }
     .md-wikilink {
       color: #2563eb;
       background: #eff6ff;
@@ -2635,6 +2642,7 @@ export function renderNoteToStandaloneHtml(
       border-bottom: 1px dashed #e5e7eb;
     }
     @media print {
+      * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
       body { padding: 0; max-width: none; }
       pre.hljs { white-space: pre-wrap; word-break: break-word; }
       img, pre, table, blockquote, .md-callout, .mv-mermaid-diagram, details { break-inside: avoid; }
@@ -2815,9 +2823,23 @@ export async function exportNoteToDocxFile(
     let subScript = false
     let linkHref: string | null = null
     let alignHint: (typeof AlignmentType)[keyof typeof AlignmentType] | undefined
+    const spanStyleStack: Array<{ color?: string; fill?: string }> = []
+
+    const activeSpanStyle = (): { color?: string; fill?: string } => {
+      let color: string | undefined
+      let fill: string | undefined
+      for (const item of spanStyleStack) {
+        if (item.color) color = item.color
+        if (item.fill) fill = item.fill
+      }
+      return { color, fill }
+    }
 
     const pushStyledText = (text: string, extra?: { color?: string; font?: string; fill?: string }) => {
       if (!text) return
+      const spanStyle = activeSpanStyle()
+      const resolvedColor = extra?.color ?? spanStyle.color ?? (linkHref ? '2563EB' : undefined)
+      const resolvedFill = extra?.fill ?? spanStyle.fill ?? (highlight ? 'FEF08A' : undefined)
       const runOpts = {
         text,
         bold: bold || undefined,
@@ -2826,13 +2848,9 @@ export async function exportNoteToDocxFile(
         underline: underline || linkHref ? {} : undefined,
         superScript: superScript || undefined,
         subScript: subScript || undefined,
-        color: extra?.color ?? (linkHref ? '2563EB' : undefined),
+        color: resolvedColor,
         font: extra?.font,
-        shading: extra?.fill
-          ? { type: ShadingType.CLEAR, fill: extra.fill }
-          : highlight
-            ? { type: ShadingType.CLEAR, fill: 'FEF08A' }
-            : undefined
+        shading: resolvedFill ? { type: ShadingType.CLEAR, fill: resolvedFill } : undefined
       }
       if (linkHref) {
         runs.push(
@@ -2925,6 +2943,14 @@ export async function exportNoteToDocxFile(
           subScript = true
         } else if (/^<\/sub>$/i.test(tag)) {
           subScript = false
+        } else if (/^<span\b[^>]*>$/i.test(tag)) {
+          const parsed = parseColoredSpanOpenTag(tag)
+          spanStyleStack.push({
+            color: resolveDocxHexColor(parsed.fg, 'fg') ?? undefined,
+            fill: resolveDocxHexColor(parsed.bg, 'bg') ?? undefined
+          })
+        } else if (/^<\/span>$/i.test(tag)) {
+          if (spanStyleStack.length > 0) spanStyleStack.pop()
         } else if (/^<a\b[^>]*>$/i.test(tag)) {
           const href = extractHtmlAttr(tag, 'href').trim()
           if (href) linkHref = href
@@ -3255,11 +3281,16 @@ export async function exportNoteToDocxFile(
           const styleAttr = cur.attrGet('style') || ''
           const alignMatch = /text-align\s*:\s*(left|center|right)/i.exec(styleAttr)
           const cellAlign = alignMatch ? alignmentFromAttr(alignMatch[1]) : AlignmentType.CENTER
+          const rawCellBg =
+            cur.attrGet('data-mv-cell-bg') ||
+            /(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)/i.exec(styleAttr)?.[1]
+          const cellFillHex =
+            resolveDocxHexColor(rawCellBg, 'cell') ?? (isHeader ? 'F3F4F6' : undefined)
           const { runs, alignHint } = inline ? buildInlineRuns(inline, 360) : { runs: [], alignHint: undefined }
           currentCells.push(
             new TableCell({
               verticalAlign: VerticalAlign.CENTER,
-              shading: isHeader ? { type: ShadingType.CLEAR, fill: 'F3F4F6' } : undefined,
+              shading: cellFillHex ? { type: ShadingType.CLEAR, fill: cellFillHex } : undefined,
               children: [
                 new Paragraph({
                   alignment: cellAlign ?? alignHint,

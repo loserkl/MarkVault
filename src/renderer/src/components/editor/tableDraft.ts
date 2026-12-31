@@ -12,6 +12,7 @@ export interface TableDraft {
   position: TableAlignment | null
   columns: TableColumnDraft[]
   rows: string[][]
+  cellBg?: Record<string, string>
 }
 
 const parser = new MarkdownIt({ html: true }).use(tableLayoutPlugin, { editor: true })
@@ -32,18 +33,22 @@ export function parseTableDraft(markdown: string): TableDraft | null {
     if (token.type === 'tbody_open') body = true
     if (token.type === 'tr_open') row = []
     if (token.type === 'th_open') {
-      const align = tableAlignment(token.attrGet('style')?.replace(/^text-align:\s*/, ''))
+      const align = tableAlignment(
+        /(?:^|;)\s*text-align\s*:\s*(left|center|right)/i.exec(token.attrGet('style') || '')?.[1]
+      )
       columns.push({ label: tokens[index + 1].content, align, width: String(layout?.widths[columns.length] ?? '') })
     }
     if (token.type === 'td_open') row.push(tokens[index + 1].content)
     if (token.type === 'tr_close' && body) rows.push(row)
   }
-  return columns.length ? { position: layout?.position ?? null, columns, rows } : null
+  return columns.length
+    ? { position: layout?.position ?? null, columns, rows, ...(layout?.cellBg ? { cellBg: layout.cellBg } : {}) }
+    : null
 }
 
 const alignmentMarkers = { left: ':---', center: ':---:', right: '---:' }
 
-export function buildTableMarkdown({ position, columns, rows }: TableDraft): string {
+export function buildTableMarkdown({ position, columns, rows, cellBg }: TableDraft): string {
   const markdownRow = (cells: string[]) =>
     `| ${cells.map((cell) => cell.trim().replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')).join(' | ')} |`
   const markdown = [
@@ -53,6 +58,7 @@ export function buildTableMarkdown({ position, columns, rows }: TableDraft): str
   ].join('\n')
   return withTableLayout(markdown, {
     position,
-    widths: columns.map((column) => tableColumnWidth(Number(column.width)))
+    widths: columns.map((column) => tableColumnWidth(Number(column.width))),
+    cellBg
   })
 }

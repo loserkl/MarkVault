@@ -548,6 +548,43 @@ html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdi
   color: var(--mv-highlight-text);
 }
 
+/* ==================== Note Semantic Text & Background / Table Cell Colors ==================== */
+:is(.mv-rich-prosemirror, .markdown-preview) span[data-mv-color="gray"] { color: var(--mv-note-fg-gray) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) span[data-mv-color="red"] { color: var(--mv-note-fg-red) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) span[data-mv-color="orange"] { color: var(--mv-note-fg-orange) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) span[data-mv-color="yellow"] { color: var(--mv-note-fg-yellow) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) span[data-mv-color="green"] { color: var(--mv-note-fg-green) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) span[data-mv-color="cyan"] { color: var(--mv-note-fg-cyan) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) span[data-mv-color="blue"] { color: var(--mv-note-fg-blue) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) span[data-mv-color="purple"] { color: var(--mv-note-fg-purple) !important; }
+
+:is(.mv-rich-prosemirror, .markdown-preview) span.mv-text-bg,
+:is(.mv-rich-prosemirror, .markdown-preview) span[data-mv-bg],
+:is(.mv-rich-prosemirror, .markdown-preview) span[style*="background-color"] {
+  padding: 0.04em 0.22em;
+  border-radius: 3px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+:is(.mv-rich-prosemirror, .markdown-preview) span[data-mv-bg="gray"] { background-color: var(--mv-note-bg-gray) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) span[data-mv-bg="red"] { background-color: var(--mv-note-bg-red) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) span[data-mv-bg="orange"] { background-color: var(--mv-note-bg-orange) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) span[data-mv-bg="yellow"] { background-color: var(--mv-note-bg-yellow) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) span[data-mv-bg="green"] { background-color: var(--mv-note-bg-green) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) span[data-mv-bg="cyan"] { background-color: var(--mv-note-bg-cyan) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) span[data-mv-bg="blue"] { background-color: var(--mv-note-bg-blue) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) span[data-mv-bg="purple"] { background-color: var(--mv-note-bg-purple) !important; }
+
+:is(.mv-rich-prosemirror, .markdown-preview) :is(td, th)[data-mv-cell-bg="gray"] { background-color: var(--mv-note-cell-bg-gray) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) :is(td, th)[data-mv-cell-bg="red"] { background-color: var(--mv-note-cell-bg-red) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) :is(td, th)[data-mv-cell-bg="orange"] { background-color: var(--mv-note-cell-bg-orange) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) :is(td, th)[data-mv-cell-bg="yellow"] { background-color: var(--mv-note-cell-bg-yellow) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) :is(td, th)[data-mv-cell-bg="green"] { background-color: var(--mv-note-cell-bg-green) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) :is(td, th)[data-mv-cell-bg="cyan"] { background-color: var(--mv-note-cell-bg-cyan) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) :is(td, th)[data-mv-cell-bg="blue"] { background-color: var(--mv-note-cell-bg-blue) !important; }
+:is(.mv-rich-prosemirror, .markdown-preview) :is(td, th)[data-mv-cell-bg="purple"] { background-color: var(--mv-note-cell-bg-purple) !important; }
+
 .markdown-preview ul {
   list-style-type: disc;
   padding-left: 1.65em;
@@ -944,12 +981,12 @@ html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdi
 
 /* ProseMirror In-Note Find Match Highlights */
 .mv-find-match {
-  background: var(--mv-find-match-bg);
+  background: var(--mv-find-match-bg) !important;
   border-radius: 2px;
 }
 
 .mv-find-match-active {
-  background: var(--mv-find-match-active-bg);
+  background: var(--mv-find-match-active-bg) !important;
   color: var(--mv-find-match-active-text) !important;
   border-radius: 2px;
   box-shadow: 0 0 0 1.5px var(--mv-find-match-active-bg);

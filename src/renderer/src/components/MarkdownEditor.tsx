@@ -1830,6 +1830,14 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         if (isRichModeRef.current) richRef.current?.toggleHighlight()
         else splitRef.current?.wrap('==', '==', '高亮')
       },
+      onSetTextColor: (color: string | null) => {
+        if (isRichModeRef.current) richRef.current?.setTextColor(color)
+        else splitRef.current?.applyColor({ fg: color })
+      },
+      onSetTextBg: (bg: string | null) => {
+        if (isRichModeRef.current) richRef.current?.setTextBg(bg)
+        else splitRef.current?.applyColor({ bg })
+      },
       onToggleStrike: () => {
         if (isRichModeRef.current) richRef.current?.toggleStrike()
         else splitRef.current?.wrap('~~', '~~', '删除线')

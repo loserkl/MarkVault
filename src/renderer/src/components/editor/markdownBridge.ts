@@ -4,6 +4,7 @@ import { normalizeRelativeVaultAssetPath, sanitizeNoteHtml } from '@shared/noteH
 import { cjkFriendlyEmphasisPlugin } from '@shared/markdownCjk'
 import { isMarkdownFenceLanguage, unwrapMarkdownFencePlugin } from '@shared/markdownFence'
 import { tableAlignment, tableColumnWidth, tableLayoutPlugin, withTableLayout } from '@shared/tableLayout'
+import { buildColoredSpanOpenTag, normalizeNoteColorValue } from '@shared/noteColors'
 import { AUTO_TOC_END, AUTO_TOC_START } from '../../utils/markdownLight'
 import { BoundedCache } from '../../utils/boundedCache'
 import { registerMemoryCache } from '../../utils/cacheRegistry'
@@ -571,6 +572,12 @@ function wrapFlanking(text: string, marker: string): string {
   return `${m[1]}${marker}${m[2]}${marker}${m[3]}`
 }
 
+function wrapFlankingTag(text: string, openTag: string, closeTag: string): string {
+  const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(text)
+  if (!m || !m[2]) return text
+  return `${m[1]}${openTag}${m[2]}${closeTag}${m[3]}`
+}
+
 function serializeTextWithMarks(text: string, marks: readonly Mark[]): string {
   if (!text) return ''
 
@@ -578,10 +585,24 @@ function serializeTextWithMarks(text: string, marks: readonly Mark[]): string {
   const hasCode = marks.some((m) => m.type.name === 'code')
   let out = hasCode ? wrapInlineCode(text) : text
 
-  // Apply non-code marks in deterministic order
-  const orderedMarks = marks.filter((m) => m.type.name !== 'code')
-  for (const mark of orderedMarks) {
+  let fgColor: string | null = null
+  let bgColor: string | null = null
+  let linkMark: Mark | null = null
+
+  // Apply non-code, non-color, non-link marks first in deterministic order
+  for (const mark of marks) {
     switch (mark.type.name) {
+      case 'code':
+        break
+      case 'textColor':
+        fgColor = normalizeNoteColorValue(mark.attrs.color, 'fg')
+        break
+      case 'textBg':
+        bgColor = normalizeNoteColorValue(mark.attrs.bg, 'bg')
+        break
+      case 'link':
+        linkMark = mark
+        break
       case 'bold':
         out = wrapFlanking(out, '**')
         break
@@ -597,22 +618,28 @@ function serializeTextWithMarks(text: string, marks: readonly Mark[]): string {
       case 'underline':
         out = `<u>${out}</u>`
         break
-      case 'link': {
-        let href = String(mark.attrs.href || '')
-        if (href.startsWith('#')) {
-          try {
-            href = `#${decodeURIComponent(href.slice(1))}`
-          } catch {
-            // keep raw fragment if malformed percent sequence
-          }
-        }
-        const title = mark.attrs.title ? ` "${String(mark.attrs.title)}"` : ''
-        out = `[${out}](${href}${title})`
-        break
-      }
       default:
         break
     }
+  }
+
+  // Merge foreground & background colors into a single semantic+inline-style <span>
+  const spanOpen = buildColoredSpanOpenTag(fgColor, bgColor)
+  if (spanOpen) {
+    out = wrapFlankingTag(out, spanOpen, '</span>')
+  }
+
+  if (linkMark) {
+    let href = String(linkMark.attrs.href || '')
+    if (href.startsWith('#')) {
+      try {
+        href = `#${decodeURIComponent(href.slice(1))}`
+      } catch {
+        // keep raw fragment if malformed percent sequence
+      }
+    }
+    const title = linkMark.attrs.title ? ` "${String(linkMark.attrs.title)}"` : ''
+    out = `[${out}](${href}${title})`
   }
   return out
 }
@@ -732,10 +759,12 @@ function serializeListItemChildren(item: PMNode, firstPrefix: string, contIndent
 
 export function serializeTable(table: PMNode): string {
   const rows: Array<Array<{ text: string; align: string | null }>> = []
+  const cellBg: Record<string, string> = {}
+  let hasCellBg = false
 
-  table.forEach((row) => {
+  table.forEach((row, _rowOffset, rowIndex) => {
     const cells: Array<{ text: string; align: string | null }> = []
-    row.forEach((cell) => {
+    row.forEach((cell, _cellOffset, colIndex) => {
       const cellParts: string[] = []
       cell.forEach((child) => {
         if (child.type.name === 'paragraph') {
@@ -745,6 +774,11 @@ export function serializeTable(table: PMNode): string {
         }
       })
       const align = (cell.attrs.textAlign as string | null) || null
+      const bg = normalizeNoteColorValue(cell.attrs.cellBg, 'bg')
+      if (bg) {
+        cellBg[`${rowIndex},${colIndex}`] = bg
+        hasCellBg = true
+      }
       cells.push({ text: cellParts.join('<br>').trim(), align })
     })
     if (cells.length > 0) rows.push(cells)
@@ -779,7 +813,8 @@ export function serializeTable(table: PMNode): string {
   )
   return withTableLayout([headerLine, sepLine, ...bodyLines].join('\n'), {
     position: tableAlignment(table.attrs.tablePosition),
-    widths
+    widths,
+    ...(hasCellBg ? { cellBg } : {})
   })
 }
 

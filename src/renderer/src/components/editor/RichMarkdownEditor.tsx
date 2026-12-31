@@ -129,16 +129,23 @@ import { compileAutoNoteLinkMatcher } from '@shared/autoNoteLinks'
 import type { MermaidLightboxPayload } from './MermaidLightboxModal'
 import {
   applyScopedBlockFormat,
+  applyTextBackground,
+  applyTextColor,
   focusEditorWithoutScroll,
   focusOrAppendTrailingParagraph,
   focusViewWithoutScroll,
+  getActiveTableCellBg,
+  getActiveTableCellTextColor,
   getActiveTableColumnAlignment,
   getMountedEditorView,
   handleContainerModEnter,
   insertContainerCard,
+  isTableCellSelection,
   setAllTableCellsAlignment,
   setTableColumnAlignment
 } from './blockKeymap'
+import { normalizeNoteColorValue } from '@shared/noteColors'
+import { TextColorPopover } from './TextColorPopover'
 import type { TocHeading } from '../../utils/markdownLight'
 import {
   collectProseMirrorHeadings,
@@ -201,7 +208,7 @@ registerMemoryCache({
   }
 })
 
-const TABLE_TOOLBAR_MAX_WIDTH = 560
+const TABLE_TOOLBAR_MAX_WIDTH = 620
 const TABLE_ALIGNMENTS = [
   { value: 'left', label: '当前列左对齐', Icon: AlignLeft },
   { value: 'center', label: '当前列居中对齐', Icon: AlignCenter },
@@ -222,6 +229,10 @@ export interface ActiveFormatState {
   bulletList: boolean
   orderedList: boolean
   taskList: boolean
+  textColor?: string | null
+  textBg?: string | null
+  cellBg?: string | null
+  inTableCellSelection?: boolean
 }
 
 const EMPTY_FIND_MATCH_INFO: {
@@ -266,7 +277,11 @@ export const EMPTY_FORMAT_STATE: ActiveFormatState = {
   blockquote: false,
   bulletList: false,
   orderedList: false,
-  taskList: false
+  taskList: false,
+  textColor: null,
+  textBg: null,
+  cellBg: null,
+  inTableCellSelection: false
 }
 
 export interface RichEditorHandle {
@@ -278,6 +293,8 @@ export interface RichEditorHandle {
   toggleItalic: () => void
   toggleUnderline: () => void
   toggleHighlight: () => void
+  setTextColor: (color: string | null) => void
+  setTextBg: (bg: string | null) => void
   toggleStrike: () => void
   toggleCode: () => void
   toggleBlockquote: () => void
@@ -370,6 +387,7 @@ function computeActiveFormatFast(state: import('@tiptap/pm/state').EditorState):
   let bulletList = false
   let orderedList = false
   let taskList = false
+  let inTable = false
 
   for (let d = $from.depth; d > 0; d--) {
     const node = $from.node(d)
@@ -387,6 +405,8 @@ function computeActiveFormatFast(state: import('@tiptap/pm/state').EditorState):
       orderedList = true
     } else if (name === 'taskList') {
       taskList = true
+    } else if (name === 'table') {
+      inTable = true
     }
   }
 
@@ -396,16 +416,27 @@ function computeActiveFormatFast(state: import('@tiptap/pm/state').EditorState):
   let highlight = false
   let strike = false
   let code = false
+  let textColor: string | null = null
+  let textBg: string | null = null
 
+  const inTableCellSelection = isTableCellSelection(state.selection)
   const marks = empty ? (state.storedMarks ?? $from.marks()) : $from.marks()
   for (let i = 0; i < marks.length; i++) {
-    const name = marks[i].type.name
+    const mark = marks[i]
+    const name = mark.type.name
     if (name === 'bold') bold = true
     else if (name === 'italic') italic = true
     else if (name === 'underline') underline = true
     else if (name === 'highlight') highlight = true
     else if (name === 'strike') strike = true
     else if (name === 'code') code = true
+    else if (name === 'textColor') textColor = normalizeNoteColorValue(mark.attrs.color, 'fg')
+    else if (name === 'textBg') textBg = normalizeNoteColorValue(mark.attrs.bg, 'bg')
+  }
+
+  const cellBg = inTable || inTableCellSelection ? getActiveTableCellBg(state) : null
+  if (inTableCellSelection) {
+    textColor = getActiveTableCellTextColor(state)
   }
 
   return {
@@ -421,7 +452,11 @@ function computeActiveFormatFast(state: import('@tiptap/pm/state').EditorState):
     blockquote,
     bulletList,
     orderedList,
-    taskList
+    taskList,
+    textColor,
+    textBg,
+    cellBg,
+    inTableCellSelection
   }
 }
 
@@ -466,7 +501,11 @@ function sameActiveFormat(a: ActiveFormatState, b: ActiveFormatState): boolean {
     a.blockquote === b.blockquote &&
     a.bulletList === b.bulletList &&
     a.orderedList === b.orderedList &&
-    a.taskList === b.taskList
+    a.taskList === b.taskList &&
+    (a.textColor ?? null) === (b.textColor ?? null) &&
+    (a.textBg ?? null) === (b.textBg ?? null) &&
+    (a.cellBg ?? null) === (b.cellBg ?? null) &&
+    Boolean(a.inTableCellSelection) === Boolean(b.inTableCellSelection)
   )
 }
 
@@ -1689,6 +1728,8 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       const dragging = isPointerDraggingRef.current
       const hasRangeSelection =
         focused && !dragging && state.selection instanceof TextSelection && !empty && editor.isEditable
+      const hasCellSelection =
+        focused && !dragging && isTableCellSelection(state.selection) && editor.isEditable
 
       // While mouse button is held down during drag selection, NEVER pop up bubbles or churn React state!
       if (dragging) {
@@ -1699,7 +1740,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       }
 
       // Single-pass O(depth + marks) active format check (replaces 13x editor.isActive() calls per typed frame)
-      if (showFormatBarRef.current || hasRangeSelection) {
+      if (showFormatBarRef.current || hasRangeSelection || hasCellSelection || activeTableElRef.current !== null) {
         const fmt = computeActiveFormatFast(state)
         if (!sameActiveFormat(lastFormatRef.current, fmt)) {
           lastFormatRef.current = fmt
@@ -1709,6 +1750,10 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       }
 
       if (!focused) {
+        // Keep Bubble/TableToolbar mounted while an embedded native color picker dialog is open.
+        if (document.querySelector('[data-mv-color-popover="open"]')) {
+          return
+        }
         activeTableElRef.current = null
         if (bubblePosRef.current !== null) setBubblePos(null)
         if (slashMenuRef.current !== null) setSlashMenu(null)
@@ -3488,6 +3533,8 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           toggleItalic: () => focusChain()?.toggleItalic().run(),
           toggleUnderline: () => focusChain()?.toggleUnderline().run(),
           toggleHighlight: () => focusChain()?.toggleHighlight().run(),
+          setTextColor: (color) => { if (editor) applyTextColor(editor, color) },
+          setTextBg: (bg) => { if (editor) applyTextBackground(editor, bg) },
           toggleStrike: () => focusChain()?.toggleStrike().run(),
           toggleCode: () => focusChain()?.toggleCode().run(),
           toggleBlockquote: () => applyScopedBlockFormat(editor, 'blockquote'),
@@ -4249,6 +4296,8 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             onToggleUnderline={() => { focusEditorWithoutScroll(editor); editor?.chain().focus(null, { scrollIntoView: false }).toggleUnderline().run() }}
             onToggleStrike={() => { focusEditorWithoutScroll(editor); editor?.chain().focus(null, { scrollIntoView: false }).toggleStrike().run() }}
             onToggleHighlight={() => { focusEditorWithoutScroll(editor); editor?.chain().focus(null, { scrollIntoView: false }).toggleHighlight().run() }}
+            onSetTextColor={(color) => { if (editor) applyTextColor(editor, color) }}
+            onSetTextBg={(bg) => { if (editor) applyTextBackground(editor, bg) }}
             onToggleCode={() => { focusEditorWithoutScroll(editor); editor?.chain().focus(null, { scrollIntoView: false }).toggleCode().run() }}
             onOpenLink={openLinkEditor}
             onSaveSnippet={
@@ -4342,6 +4391,15 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                       <Icon strokeWidth={1.75} />
                     </IconButton>
                   ))}
+                  <TextColorPopover
+                    size="xs"
+                    label="单元格文字与底色"
+                    bgMode="cell"
+                    activeFg={activeFormat.textColor}
+                    activeBg={activeFormat.cellBg}
+                    onSelectFg={(color) => applyTextColor(editor, color, { preferTableCell: true })}
+                    onSelectBg={(bg) => applyTextBackground(editor, bg, { preferTableCell: true })}
+                  />
                 </ToolbarGroup>
                 <ToolbarGroup className="border-l border-separator pl-1.5">
                   <Button variant="danger" size="xs" title="删除当前行" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).deleteRow().run() }}>删行</Button>

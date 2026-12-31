@@ -7,6 +7,7 @@ import { EditorView } from '@codemirror/view'
 import { undo, redo } from '@codemirror/commands'
 import { openSearchPanel } from '@codemirror/search'
 import type { Note } from '@shared/types'
+import { applyColorToMarkdownSnippet } from '@shared/noteColors'
 import { findSectionAtOffset, type EditorCursorContextSnapshot } from '../../utils/aiContext'
 import { SelectionBubble, type SelectionAiAction, type SelectionPluginOption } from './SelectionBubble'
 import type {
@@ -37,6 +38,7 @@ export interface SplitCodeEditorHandle {
   redo: () => void
   openFind: () => void
   wrap: (before: string, after?: string, placeholderText?: string) => void
+  applyColor: (patch: { fg?: string | null; bg?: string | null }) => void
   linePrefix: (prefix: string) => void
   insertCodeBlock: (lang?: string) => void
   insertTextAtCursor: (text: string, replaceFrom?: number, replaceTo?: number) => void
@@ -311,6 +313,19 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
           if (viewRef.current) openSearchPanel(viewRef.current)
         },
         wrap: (before, after = '', placeholderText = '') => cmWrap(before, after, placeholderText),
+        applyColor: (patch) => {
+          const view = viewRef.current
+          if (!view) return
+          const { from, to } = view.state.selection.main
+          const selected = from === to ? '文字' : view.state.sliceDoc(from, to)
+          const next = applyColorToMarkdownSnippet(selected, patch)
+          if (next === selected && from !== to) return
+          view.dispatch({
+            changes: { from, to, insert: next },
+            selection: { anchor: from, head: from + next.length }
+          })
+          view.focus()
+        },
         linePrefix: (prefix) => cmLinePrefix(prefix),
         insertCodeBlock: (lang = 'ts') => {
           if (viewRef.current) insertCodeBlockAtCursor(viewRef.current, lang)
@@ -469,6 +484,32 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
           plugins={selectionPlugins}
           onLinePrefix={cmLinePrefix}
           onWrap={cmWrap}
+          onSetTextColor={(fg) => {
+            const view = viewRef.current
+            if (!view) return
+            const { from, to } = view.state.selection.main
+            if (from === to) return
+            const selected = view.state.sliceDoc(from, to)
+            const next = applyColorToMarkdownSnippet(selected, { fg })
+            view.dispatch({
+              changes: { from, to, insert: next },
+              selection: { anchor: from, head: from + next.length }
+            })
+            view.focus()
+          }}
+          onSetTextBg={(bg) => {
+            const view = viewRef.current
+            if (!view) return
+            const { from, to } = view.state.selection.main
+            if (from === to) return
+            const selected = view.state.sliceDoc(from, to)
+            const next = applyColorToMarkdownSnippet(selected, { bg })
+            view.dispatch({
+              changes: { from, to, insert: next },
+              selection: { anchor: from, head: from + next.length }
+            })
+            view.focus()
+          }}
           onSaveSnippet={
             onSaveSelectionAsSnippet && !note.isDeleted && !note.isLocked
               ? () => {

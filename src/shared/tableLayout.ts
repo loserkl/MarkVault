@@ -1,4 +1,5 @@
 import type MarkdownIt from 'markdown-it'
+import { parseCellBgMap, resolveNoteBgColor } from './noteColors'
 
 export const TABLE_COLUMN_MIN = 72
 export const TABLE_COLUMN_MAX = 4096
@@ -7,6 +8,7 @@ export type TableAlignment = 'left' | 'center' | 'right'
 export interface TableLayout {
   position: TableAlignment | null
   widths: (number | null)[]
+  cellBg?: Record<string, string>
 }
 
 export function tableAlignment(value: unknown): TableAlignment | null {
@@ -28,7 +30,10 @@ function parseLayoutComment(comment: string, columns: number): TableLayout | nul
     const position = tableAlignment(data.position)
     const values: unknown[] = Array.isArray(data.widths) ? data.widths : []
     const widths = Array.from({ length: columns }, (_, index) => tableColumnWidth(values[index]))
-    return position || widths.some((width) => width !== null) ? { position, widths } : null
+    const cellBg = parseCellBgMap(data.cellBg)
+    return position || widths.some((width) => width !== null) || cellBg
+      ? { position, widths, ...(cellBg ? { cellBg } : {}) }
+      : null
   } catch {
     return null
   }
@@ -37,8 +42,13 @@ function parseLayoutComment(comment: string, columns: number): TableLayout | nul
 export function withTableLayout(markdown: string, layout: TableLayout): string {
   const widths = [...layout.widths]
   while (widths.length && widths[widths.length - 1] === null) widths.pop()
-  if (!layout.position && !widths.length) return markdown
-  const data = { position: layout.position || undefined, widths: widths.length ? widths : undefined }
+  const cellBg = parseCellBgMap(layout.cellBg)
+  if (!layout.position && !widths.length && !cellBg) return markdown
+  const data = {
+    position: layout.position || undefined,
+    widths: widths.length ? widths : undefined,
+    cellBg
+  }
   return `<!-- markvault:table ${JSON.stringify(data)} -->\n${markdown}`
 }
 
@@ -63,6 +73,32 @@ export function tableLayoutPlugin(md: MarkdownIt, { editor = false } = {}) {
       if (!layout) continue
       table.meta = layout
       if (layout.position) table.attrSet('data-mv-table-position', layout.position)
+      if (layout.cellBg) {
+        let rowIdx = -1
+        let colIdx = -1
+        for (let t = index + 1; t < tokens.length; t++) {
+          const tok = tokens[t]
+          if (tok.type === 'table_close') break
+          if (tok.type === 'tr_open') {
+            rowIdx++
+            colIdx = -1
+          } else if (tok.type === 'th_open' || tok.type === 'td_open') {
+            colIdx++
+            const rawBg = layout.cellBg[`${rowIdx},${colIdx}`]
+            const resolved = resolveNoteBgColor(rawBg, 'cell')
+            if (resolved) {
+              tok.attrSet('data-mv-cell-bg', resolved.preset ?? resolved.hex)
+              const prevStyle = (tok.attrGet('style') || '').trim().replace(/;$/, '')
+              tok.attrSet(
+                'style',
+                prevStyle
+                  ? `${prevStyle};background-color:${resolved.hex}`
+                  : `background-color:${resolved.hex}`
+              )
+            }
+          }
+        }
+      }
       if (!editor) {
         const styles: string[] = []
         const hasWidths = layout.widths.some((width) => width !== null)

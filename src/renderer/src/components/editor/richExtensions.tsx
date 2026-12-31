@@ -12,7 +12,12 @@ import { fetchCachedFolders, fetchWikiPreview } from '../../utils/wikiPreviewCac
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import React, { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Node, Extension, mergeAttributes, nodeInputRule, textblockTypeInputRule } from '@tiptap/core'
+import { Mark, Node, Extension, mergeAttributes, nodeInputRule, textblockTypeInputRule } from '@tiptap/core'
+import {
+  normalizeNoteColorValue,
+  resolveNoteBgColor,
+  resolveNoteFgColor
+} from '@shared/noteColors'
 import { Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView as PmEditorView } from '@tiptap/pm/view'
 import { computeFoldedBlocks, findHeadingSectionEndIndex } from '../../utils/headingFold'
@@ -3259,6 +3264,87 @@ export function createVaultImageExtension(onOpenImageLightbox: (src: string) => 
   })
 }
 
+// ==================== 7b. Text Foreground & Background Color Marks ====================
+
+export const TextColorExtension = Mark.create({
+  name: 'textColor',
+  addAttributes() {
+    return {
+      color: {
+        default: null,
+        parseHTML: (el: HTMLElement) =>
+          normalizeNoteColorValue(el.getAttribute('data-mv-color') || el.style.color, 'fg'),
+        renderHTML: (attrs: Record<string, unknown>) => {
+          const resolved = resolveNoteFgColor(attrs.color as string | null)
+          if (!resolved) return {}
+          return {
+            ...(resolved.preset ? { 'data-mv-color': resolved.preset } : {}),
+            style: `color: ${resolved.hex}`
+          }
+        }
+      }
+    }
+  },
+  parseHTML() {
+    return [
+      {
+        tag: 'span',
+        getAttrs: (el) => {
+          if (!(el instanceof HTMLElement) || el.hasAttribute('data-type')) return false
+          const color = normalizeNoteColorValue(
+            el.getAttribute('data-mv-color') || el.style.color,
+            'fg'
+          )
+          return color ? { color } : false
+        }
+      }
+    ]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['span', mergeAttributes(HTMLAttributes), 0]
+  }
+})
+
+export const TextBgExtension = Mark.create({
+  name: 'textBg',
+  addAttributes() {
+    return {
+      bg: {
+        default: null,
+        parseHTML: (el: HTMLElement) =>
+          normalizeNoteColorValue(el.getAttribute('data-mv-bg') || el.style.backgroundColor, 'bg'),
+        renderHTML: (attrs: Record<string, unknown>) => {
+          const resolved = resolveNoteBgColor(attrs.bg as string | null, 'text')
+          if (!resolved) return {}
+          return {
+            class: 'mv-text-bg',
+            ...(resolved.preset ? { 'data-mv-bg': resolved.preset } : {}),
+            style: `background-color: ${resolved.hex}`
+          }
+        }
+      }
+    }
+  },
+  parseHTML() {
+    return [
+      {
+        tag: 'span',
+        getAttrs: (el) => {
+          if (!(el instanceof HTMLElement) || el.hasAttribute('data-type')) return false
+          const bg = normalizeNoteColorValue(
+            el.getAttribute('data-mv-bg') || el.style.backgroundColor,
+            'bg'
+          )
+          return bg ? { bg } : false
+        }
+      }
+    ]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['span', mergeAttributes(HTMLAttributes), 0]
+  }
+})
+
 // ==================== 8. Aligned Table Cell & Header ====================
 
 const textAlignAttr = {
@@ -3272,6 +3358,19 @@ const textAlignAttr = {
     parseHTML: (el: HTMLElement) => el.style.textAlign || el.getAttribute('align') || null,
     renderHTML: (attrs: Record<string, unknown>) =>
       attrs.textAlign ? { style: `text-align: ${String(attrs.textAlign)}` } : {}
+  },
+  cellBg: {
+    default: null,
+    parseHTML: (el: HTMLElement) =>
+      normalizeNoteColorValue(el.getAttribute('data-mv-cell-bg') || el.style.backgroundColor, 'bg'),
+    renderHTML: (attrs: Record<string, unknown>) => {
+      const resolved = resolveNoteBgColor(attrs.cellBg as string | null, 'cell')
+      if (!resolved) return {}
+      return {
+        'data-mv-cell-bg': resolved.preset ?? resolved.hex,
+        style: `background-color: ${resolved.hex}`
+      }
+    }
   }
 }
 
@@ -3366,6 +3465,8 @@ export function createRichEditorExtensions(callbacks: RichEditorCallbacks) {
     ActiveBlockFocusExtension,
     HeadingFoldExtension,
     Highlight.configure({ multicolor: false }),
+    TextColorExtension,
+    TextBgExtension,
     FindHighlightExtension,
     createCodeBlockCardExtension(callbacks.onToast),
     CalloutExtension,

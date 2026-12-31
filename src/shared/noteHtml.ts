@@ -139,10 +139,10 @@ const ALLOWED_ATTRIBUTES: sanitizeHtml.IOptions['allowedAttributes'] = {
   label: ['for'],
   li: ['data-type', 'data-checked'],
   ol: ['start'],
-  span: ['style', 'aria-hidden', 'data-type', 'data-title', 'data-latex'],
+  span: ['style', 'aria-hidden', 'data-type', 'data-title', 'data-latex', 'data-mv-color', 'data-mv-bg'],
   table: ['style', 'data-mv-table-position'],
-  td: ['style', 'align', 'colspan', 'rowspan'],
-  th: ['style', 'align', 'colspan', 'rowspan'],
+  td: ['style', 'align', 'colspan', 'rowspan', 'data-mv-cell-bg'],
+  th: ['style', 'align', 'colspan', 'rowspan', 'data-mv-cell-bg'],
   ul: ['data-type'],
   math: ['xmlns', 'display'],
   annotation: ['encoding'],
@@ -187,7 +187,10 @@ const ALLOWED_STYLES: sanitizeHtml.IOptions['allowedStyles'] = {
     'margin-bottom': [dimension],
     'padding-left': [dimension],
     'border-bottom-width': [dimension],
-    color: [/^(?:#[a-f\d]{3,8}|[a-z]+)$/i]
+    color: [/^(?:#[a-f\d]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)|[a-z]+)$/i],
+    'background-color': [
+      /^(?:#[a-f\d]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)|[a-z]+)$/i
+    ]
   },
   table: {
     width: [dimension, /^max-content$/],

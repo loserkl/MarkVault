@@ -2,6 +2,31 @@
   --mv-focus-ring: color-mix(in srgb, var(--mv-fill-accent) 42%, transparent);
   --mv-highlight-bg: #fff2b2;
   --mv-highlight-text: inherit;
+  /* Semantic Note Text & Background / Table Cell Colors (Light) */
+  --mv-note-fg-gray: #64748b;
+  --mv-note-fg-red: #dc2626;
+  --mv-note-fg-orange: #ea580c;
+  --mv-note-fg-yellow: #b45309;
+  --mv-note-fg-green: #15803d;
+  --mv-note-fg-cyan: #0e7490;
+  --mv-note-fg-blue: #2563eb;
+  --mv-note-fg-purple: #7c3aed;
+  --mv-note-bg-gray: #f1f5f9;
+  --mv-note-bg-red: #fee2e2;
+  --mv-note-bg-orange: #ffedd5;
+  --mv-note-bg-yellow: #fef08a;
+  --mv-note-bg-green: #dcfce7;
+  --mv-note-bg-cyan: #cffafe;
+  --mv-note-bg-blue: #dbeafe;
+  --mv-note-bg-purple: #ede9fe;
+  --mv-note-cell-bg-gray: #f1f5f9;
+  --mv-note-cell-bg-red: #fee2e2;
+  --mv-note-cell-bg-orange: #ffedd5;
+  --mv-note-cell-bg-yellow: #fef9c3;
+  --mv-note-cell-bg-green: #dcfce7;
+  --mv-note-cell-bg-cyan: #cffafe;
+  --mv-note-cell-bg-blue: #dbeafe;
+  --mv-note-cell-bg-purple: #ede9fe;
   --mv-find-match-bg: rgba(255, 204, 0, 0.34);
   --mv-find-match-active-bg: rgba(255, 149, 0, 0.78);
   --mv-find-match-active-text: #18181b;
@@ -172,6 +197,31 @@
 
 .dark {
   --mv-highlight-bg: rgba(255, 214, 10, 0.20);
+  /* Semantic Note Text & Background / Table Cell Colors (Dark — legible & glare-free) */
+  --mv-note-fg-gray: #94a3b8;
+  --mv-note-fg-red: #f87171;
+  --mv-note-fg-orange: #fb923c;
+  --mv-note-fg-yellow: #facc15;
+  --mv-note-fg-green: #4ade80;
+  --mv-note-fg-cyan: #22d3ee;
+  --mv-note-fg-blue: #60a5fa;
+  --mv-note-fg-purple: #c084fc;
+  --mv-note-bg-gray: rgba(148, 163, 184, 0.20);
+  --mv-note-bg-red: rgba(248, 113, 113, 0.22);
+  --mv-note-bg-orange: rgba(251, 146, 60, 0.22);
+  --mv-note-bg-yellow: rgba(250, 204, 21, 0.22);
+  --mv-note-bg-green: rgba(74, 222, 128, 0.20);
+  --mv-note-bg-cyan: rgba(34, 211, 238, 0.20);
+  --mv-note-bg-blue: rgba(96, 165, 250, 0.22);
+  --mv-note-bg-purple: rgba(192, 132, 252, 0.22);
+  --mv-note-cell-bg-gray: rgba(148, 163, 184, 0.14);
+  --mv-note-cell-bg-red: rgba(248, 113, 113, 0.16);
+  --mv-note-cell-bg-orange: rgba(251, 146, 60, 0.16);
+  --mv-note-cell-bg-yellow: rgba(250, 204, 21, 0.15);
+  --mv-note-cell-bg-green: rgba(74, 222, 128, 0.15);
+  --mv-note-cell-bg-cyan: rgba(34, 211, 238, 0.15);
+  --mv-note-cell-bg-blue: rgba(96, 165, 250, 0.16);
+  --mv-note-cell-bg-purple: rgba(192, 132, 252, 0.16);
   --mv-find-match-bg: rgba(255, 214, 10, 0.26);
   --mv-find-match-active-bg: rgba(255, 159, 10, 0.82);
   --mv-find-match-active-text: #111113;

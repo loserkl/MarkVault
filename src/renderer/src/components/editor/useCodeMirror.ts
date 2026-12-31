@@ -550,7 +550,12 @@ export function useCodeMirror(params: {
         EditorView.updateListener.of((update) => {
           if (update.focusChanged && !update.view.hasFocus) {
             if (slashMenuRef.current !== null) setSlashMenu(null)
-            if (selectionBubbleRef.current !== null) setSelectionBubble(null)
+            if (
+              selectionBubbleRef.current !== null &&
+              !document.querySelector('[data-mv-color-popover="open"]')
+            ) {
+              setSelectionBubble(null)
+            }
             return
           }
           if (update.docChanged && !syncingExternalRef.current) {

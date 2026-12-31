@@ -19,6 +19,7 @@ import { Button, IconButton, ToolbarGroup, Tooltip } from '../../ui'
 import { PluginIcon } from '../PluginIcon'
 import type { SelectionBubbleState } from './useCodeMirror'
 import type { ActiveFormatState } from './RichMarkdownEditor'
+import { TextColorPopover } from './TextColorPopover'
 
 export type SelectionAiAction = 'polish' | 'concise' | 'translate' | 'explain' | 'flowchart' | 'ask' | 'more'
 
@@ -38,6 +39,8 @@ interface SelectionBubbleProps {
   onToggleUnderline?: () => void
   onToggleStrike?: () => void
   onToggleHighlight?: () => void
+  onSetTextColor?: (color: string | null) => void
+  onSetTextBg?: (bg: string | null) => void
   onToggleCode?: () => void
   onOpenLink?: () => void
   onSaveSnippet?: () => void
@@ -88,6 +91,8 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
   onToggleUnderline,
   onToggleStrike,
   onToggleHighlight,
+  onSetTextColor,
+  onSetTextBg,
   onToggleCode,
   onOpenLink,
   onSaveSnippet,
@@ -279,6 +284,17 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
           >
             <Highlighter className="w-4 h-4" strokeWidth={1.75} />
           </BubbleBtn>
+          {onSetTextColor && onSetTextBg && (
+            <TextColorPopover
+              size="sm"
+              label="文字与背景颜色"
+              bgMode="text"
+              activeFg={active?.textColor}
+              activeBg={active?.textBg}
+              onSelectFg={onSetTextColor}
+              onSelectBg={onSetTextBg}
+            />
+          )}
           <BubbleBtn
             label="行内代码"
             shortcutKeys={shortcut('inlineCode')}

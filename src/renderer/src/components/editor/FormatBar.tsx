@@ -34,6 +34,7 @@ import {
 import { shortcut } from '../../data/shortcuts'
 import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu } from '../../ui'
 import type { ActiveFormatState } from './RichMarkdownEditor'
+import { TextColorPopover } from './TextColorPopover'
 
 interface FormatBarProps {
   active?: ActiveFormatState
@@ -44,6 +45,8 @@ interface FormatBarProps {
   onToggleItalic: () => void
   onToggleUnderline: () => void
   onToggleHighlight: () => void
+  onSetTextColor?: (color: string | null) => void
+  onSetTextBg?: (bg: string | null) => void
   onToggleStrike: () => void
   onToggleCode: () => void
   onToggleBlockquote: () => void
@@ -74,6 +77,8 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
   onToggleItalic,
   onToggleUnderline,
   onToggleHighlight,
+  onSetTextColor,
+  onSetTextBg,
   onToggleStrike,
   onToggleCode,
   onToggleBlockquote,
@@ -211,6 +216,17 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
           >
             <Highlighter className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
+          {onSetTextColor && onSetTextBg && (
+            <TextColorPopover
+              size="xs"
+              label={active?.inTableCellSelection ? '单元格文字与底色' : '文字与背景颜色'}
+              bgMode={active?.inTableCellSelection ? 'cell' : 'text'}
+              activeFg={active?.textColor}
+              activeBg={active?.inTableCellSelection ? active?.cellBg : active?.textBg}
+              onSelectFg={onSetTextColor}
+              onSelectBg={onSetTextBg}
+            />
+          )}
           <IconButton
             size="xs"
             label="删除线"
