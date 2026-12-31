@@ -229,7 +229,7 @@ registerMemoryCache({
   }
 })
 
-const TABLE_TOOLBAR_MAX_WIDTH = 840
+const TABLE_TOOLBAR_MAX_WIDTH = 980
 const TABLE_ALIGNMENTS = [
   { value: 'left', label: '当前列左对齐', Icon: AlignLeft },
   { value: 'center', label: '当前列居中对齐', Icon: AlignCenter },
@@ -1983,6 +1983,14 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       if (slashMenuRef.current !== null) setSlashMenu(null)
       if (wikiMenuRef.current !== null) setWikiMenu(null)
     }, [editor, computeTableToolbarPos, ensureWikiCandidates])
+
+    useLayoutEffect(() => {
+      if (!tableToolbarPos) return
+      const next = computeTableToolbarPos()
+      if (next && (Math.abs(next.x - tableToolbarPos.x) > 1 || Math.abs(next.y - tableToolbarPos.y) > 1)) {
+        setTableToolbarPos(next)
+      }
+    }, [Boolean(tableToolbarPos), Boolean(tableSummary), computeTableToolbarPos])
 
     // Sync spellcheck, large-doc containment & pending scroll/focus synchronously BEFORE paint
     useLayoutEffect(() => {
