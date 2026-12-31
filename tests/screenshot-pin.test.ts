@@ -365,4 +365,34 @@ describe('screenshot annotation helpers & builtin plugin registration', () => {
     expect(modalSrc).toContain("activeImage.dataUrl.startsWith('capture-frame://')")
     expect(modalSrc).toContain('resolveImageSourceToDataUrl(')
   })
+
+  it('isolates capture and pin overlay zoom from mainWindow HostZoomMap and preserves 100% full-screen viewport across displays', () => {
+    const serviceSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/main/plugins/screenshotService.ts'),
+      'utf8'
+    )
+    const overlaySrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/renderer/src/components/ScreenCaptureOverlay.tsx'),
+      'utf8'
+    )
+    const mainSrc = fs.readFileSync(path.join(process.cwd(), 'src/main/index.ts'), 'utf8')
+
+    // Query-key zoom isolation on file:// + explicit zoomFactor 1.0 lock
+    expect(serviceSrc).toContain("urlObj.searchParams.set('mv_win', 'capture')")
+    expect(serviceSrc).toContain("urlObj.searchParams.set('mv_win', 'pin')")
+    expect(serviceSrc).toContain('lockOverlayZoomTo100(')
+    expect(serviceSrc).toContain('zoomFactor: 1.0')
+    // Cross-display / mixed-DPI warm capture window invalidation + unconstrained expansion
+    expect(serviceSrc).toContain('warmCaptureDisplayId')
+    expect(serviceSrc).toContain('warmCaptureScaleFactor')
+    expect(serviceSrc).toContain('win.setMaximumSize(0, 0)')
+
+    // IPC sender authorization strips query string while strictly verifying entry path
+    expect(mainSrc).toContain('rendererEntryUrl.split(/[?#]/, 1)[0]')
+    expect(mainSrc).toContain('frame.url.split(/[?#]/, 1)[0]')
+
+    // Overlay keeps outer dim mask spanning 100% and prefers live CSS viewport over OS DIP bounds
+    expect(overlaySrc).toContain('polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0,')
+    expect(overlaySrc).toContain('window.innerWidth >= 64 ? Math.round(window.innerWidth) : Math.round(actualBounds.width)')
+  })
 })

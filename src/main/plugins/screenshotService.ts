@@ -569,6 +569,8 @@ export class ScreenshotService {
   private activeCapture: ActiveCaptureSession | null = null
   private warmCaptureWin: BrowserWindow | null = null
   private warmCaptureReady = false
+  private warmCaptureDisplayId: number | null = null
+  private warmCaptureScaleFactor: number | null = null
   private warmIdleTimer: ReturnType<typeof setTimeout> | null = null
   private parkCleanupTimer: ReturnType<typeof setTimeout> | null = null
   private keepCaptureWarm = false
@@ -1307,6 +1309,22 @@ export class ScreenshotService {
     }, delay)
   }
 
+  /**
+   * Pin overlay/pin WebContents strictly to 100% zoom so Chromium's shared HostZoomMap
+   * (e.g. when the user zoomed MarkVault's main window via Cmd/Ctrl +/-) never shrinks or
+   * offsets the full-screen capture coordinate space.
+   */
+  private lockOverlayZoomTo100(win: BrowserWindow): void {
+    if (win.isDestroyed() || win.webContents.isDestroyed()) return
+    try {
+      win.webContents.setZoomLevel(0)
+      win.webContents.setZoomFactor(1)
+      void win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => undefined)
+    } catch {
+      // ignore on tearing-down webContents
+    }
+  }
+
   private createCaptureBrowserWindow(displayRect: PinBounds): BrowserWindow {
     const isMac = process.platform === 'darwin'
     const win = new BrowserWindow({
@@ -1341,6 +1359,7 @@ export class ScreenshotService {
         contextIsolation: true,
         nodeIntegration: false,
         spellcheck: false,
+        zoomFactor: 1.0,
         // Keep unthrottled during initial mount so ScreenCaptureOverlay hydrates immediately;
         // getCaptureSession() enables throttling once parked idle at 16x16.
         backgroundThrottling: false
@@ -1358,10 +1377,25 @@ export class ScreenshotService {
       })
     }
 
-    // Main-process safety net: Escape (before hydrate or with Shift), Cmd/Ctrl+W ALWAYS exits cleanly
+    const enforceZoom100 = () => this.lockOverlayZoomTo100(win)
+    win.webContents.on('dom-ready', enforceZoom100)
+    win.webContents.on('did-finish-load', enforceZoom100)
+    win.webContents.on('zoom-changed', enforceZoom100)
+
+    // Main-process safety net: Escape (before hydrate or with Shift), Cmd/Ctrl+W ALWAYS exits cleanly;
+    // also block Cmd/Ctrl +/-/0 so the capture overlay can never be accidentally zoomed off 1:1.
     win.webContents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') return
+      const isZoomKey =
+        (input.meta || input.control) &&
+        (input.key === '=' || input.key === '+' || input.key === '-' || input.key === '_' || input.key === '0')
+      if (isZoomKey) {
+        event.preventDefault()
+        this.lockOverlayZoomTo100(win)
+        return
+      }
       const cur = this.activeCapture
-      if (!cur || cur.win !== win || input.type !== 'keyDown') return
+      if (!cur || cur.win !== win) return
       const isCloseShortcut = (input.meta || input.control) && input.key.toLowerCase() === 'w'
       const isForceEsc = input.key === 'Escape' && (!cur.rendererHydrated || input.shift)
       if (isCloseShortcut || isForceEsc) {
@@ -1376,6 +1410,8 @@ export class ScreenshotService {
         this.clearParkCleanupTimer()
         this.warmCaptureWin = null
         this.warmCaptureReady = false
+        this.warmCaptureDisplayId = null
+        this.warmCaptureScaleFactor = null
       }
       if (this.activeCapture?.win === win) {
         this.cancelInteractiveCapture(this.activeCapture.id)
@@ -1393,6 +1429,8 @@ export class ScreenshotService {
         this.clearParkCleanupTimer()
         this.warmCaptureWin = null
         this.warmCaptureReady = false
+        this.warmCaptureDisplayId = null
+        this.warmCaptureScaleFactor = null
       }
       const cur = this.activeCapture
       if (cur && cur.win === win) {
@@ -1427,6 +1465,8 @@ export class ScreenshotService {
 
     const baseUrl = this.deps.getRendererEntryUrl().split('#', 1)[0]
     const urlObj = new URL(baseUrl)
+    // Distinct query key isolates Chromium's per-URL HostZoomMap on file:// from mainWindow zoom.
+    urlObj.searchParams.set('mv_win', 'capture')
     const params = new URLSearchParams({
       warm: '1',
       theme: this.deps.getTheme?.() ?? 'system'
@@ -1437,21 +1477,42 @@ export class ScreenshotService {
     return win
   }
 
-  private ensureWarmCaptureWindow(displayRect: PinBounds, isPrewarm = false): BrowserWindow {
+  private ensureWarmCaptureWindow(
+    displayRect: PinBounds,
+    displayMeta?: { id: number; scaleFactor: number },
+    isPrewarm = false
+  ): BrowserWindow {
     if (this.destroyed) {
       throw new Error('ScreenshotService is destroyed')
     }
     this.clearWarmIdleTimer()
     this.clearParkCleanupTimer()
     if (this.warmCaptureWin && !this.warmCaptureWin.isDestroyed()) {
-      if (!isPrewarm && !this.warmCaptureWin.webContents.isDestroyed()) {
-        this.warmCaptureWin.webContents.setBackgroundThrottling(false)
+      const displayChanged = Boolean(
+        displayMeta &&
+          (this.warmCaptureDisplayId !== displayMeta.id ||
+            this.warmCaptureScaleFactor !== displayMeta.scaleFactor)
+      )
+      if (!displayChanged) {
+        if (!isPrewarm && !this.warmCaptureWin.webContents.isDestroyed()) {
+          this.warmCaptureWin.webContents.setBackgroundThrottling(false)
+        }
+        return this.warmCaptureWin
       }
-      return this.warmCaptureWin
+      // Recreate cleanly on display or DPI change so Windows/macOS never carry stale cross-DPI
+      // bounds or WM_DPICHANGED size distortion from the previous monitor.
+      const stale = this.warmCaptureWin
+      this.warmCaptureWin = null
+      this.warmCaptureReady = false
+      this.warmCaptureDisplayId = null
+      this.warmCaptureScaleFactor = null
+      if (!stale.isDestroyed()) stale.destroy()
     }
     this.warmCaptureReady = false
     const win = this.createCaptureBrowserWindow(displayRect)
     this.warmCaptureWin = win
+    this.warmCaptureDisplayId = displayMeta?.id ?? null
+    this.warmCaptureScaleFactor = displayMeta?.scaleFactor ?? null
     return win
   }
 
@@ -1475,6 +1536,7 @@ export class ScreenshotService {
           width: 16,
           height: 16
         },
+        { id: display.id, scaleFactor: display.scaleFactor || 1 },
         true
       )
       this.scheduleWarmCaptureIdleDestroy()
@@ -1497,6 +1559,8 @@ export class ScreenshotService {
     const win = this.warmCaptureWin
     this.warmCaptureWin = null
     this.warmCaptureReady = false
+    this.warmCaptureDisplayId = null
+    this.warmCaptureScaleFactor = null
     if (win && !win.isDestroyed()) {
       win.destroy()
       return true
@@ -1545,12 +1609,16 @@ export class ScreenshotService {
         } catch {
           this.warmCaptureWin = null
           this.warmCaptureReady = false
+          this.warmCaptureDisplayId = null
+          this.warmCaptureScaleFactor = null
           if (!win.isDestroyed()) win.destroy()
         }
       }, 80)
     } catch {
       this.warmCaptureWin = null
       this.warmCaptureReady = false
+      this.warmCaptureDisplayId = null
+      this.warmCaptureScaleFactor = null
       if (!win.isDestroyed()) win.destroy()
     }
   }
@@ -1771,7 +1839,8 @@ export class ScreenshotService {
               return unhideProcessWithoutActivationMac(process.pid)
             })()
           : Promise.resolve(false)
-      let win = this.ensureWarmCaptureWindow(displayRect)
+      const displayMeta = { id: display.id, scaleFactor: sf }
+      let win = this.ensureWarmCaptureWindow(displayRect, displayMeta)
       const windowsPromise = detectOnScreenWindows(displayRect, sf, windowDetection.signal)
 
       let tmpFilePath: string | null = null
@@ -1851,7 +1920,7 @@ export class ScreenshotService {
 
       if (win.isDestroyed()) {
         try {
-          win = this.ensureWarmCaptureWindow(displayRect)
+          win = this.ensureWarmCaptureWindow(displayRect, displayMeta)
         } catch {
           if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
           if (shouldHideMain && mainWin && !mainWin.isDestroyed()) mainWin.show()
@@ -1867,6 +1936,7 @@ export class ScreenshotService {
       if (!win.webContents.isDestroyed()) {
         // Keep rAF unthrottled during opacity=0 reveal sequence; re-enabled when parked
         win.webContents.setBackgroundThrottling(false)
+        this.lockOverlayZoomTo100(win)
       }
       win.setOpacity(0)
       win.setIgnoreMouseEvents(true)
@@ -1888,19 +1958,35 @@ export class ScreenshotService {
         }
       }
       win.setResizable(true)
+      win.setMinimumSize(1, 1)
+      win.setMaximumSize(0, 0)
       win.setBounds(displayRect, false)
       win.showInactive()
-      const firstBounds = win.getBounds()
+      let settledWinBounds = win.getBounds()
       if (
-        firstBounds.x !== displayRect.x ||
-        firstBounds.y !== displayRect.y ||
-        firstBounds.width !== displayRect.width ||
-        firstBounds.height !== displayRect.height
+        settledWinBounds.x !== displayRect.x ||
+        settledWinBounds.y !== displayRect.y ||
+        settledWinBounds.width !== displayRect.width ||
+        settledWinBounds.height !== displayRect.height
       ) {
         win.setBounds(displayRect, false)
+        settledWinBounds = win.getBounds()
+      }
+      if (
+        !isMac &&
+        (Math.abs(settledWinBounds.width - displayRect.width) > 2 ||
+          Math.abs(settledWinBounds.height - displayRect.height) > 2 ||
+          Math.abs(settledWinBounds.x - displayRect.x) > 2 ||
+          Math.abs(settledWinBounds.y - displayRect.y) > 2)
+      ) {
+        await new Promise((r) => setTimeout(r, 16))
+        if (!win.isDestroyed()) {
+          win.setBounds(displayRect, false)
+          win.setContentBounds(displayRect, false)
+          settledWinBounds = win.getBounds()
+        }
       }
       win.setResizable(false)
-      const settledWinBounds = win.getBounds()
 
       retainedTmpFile = tmpFilePath
       const session: ActiveCaptureSession = {
@@ -2029,6 +2115,7 @@ export class ScreenshotService {
     this.clearSessionTimers(cur)
     if (!cur.shown) {
       cur.shown = true
+      this.lockOverlayZoomTo100(cur.win)
       // Window was already pre-settled at opacity: 0 — reveal in-place with ZERO bounds jump & ZERO shake!
       cur.win.setIgnoreMouseEvents(false)
       cur.win.setAlwaysOnTop(true, 'screen-saver')
@@ -2414,6 +2501,7 @@ export class ScreenshotService {
         contextIsolation: true,
         nodeIntegration: false,
         spellcheck: false,
+        zoomFactor: 1.0,
         backgroundThrottling: false
       }
     })
@@ -2518,8 +2606,14 @@ export class ScreenshotService {
       return { action: 'deny' }
     })
 
+    const enforcePinZoom100 = () => this.lockOverlayZoomTo100(win)
+    win.webContents.on('dom-ready', enforcePinZoom100)
+    win.webContents.on('did-finish-load', enforcePinZoom100)
+    win.webContents.on('zoom-changed', enforcePinZoom100)
+
     const baseUrl = this.deps.getRendererEntryUrl().split('#', 1)[0]
     const urlObj = new URL(baseUrl)
+    urlObj.searchParams.set('mv_win', 'pin')
     const params = new URLSearchParams({
       id,
       theme: this.deps.getTheme?.() ?? 'system'

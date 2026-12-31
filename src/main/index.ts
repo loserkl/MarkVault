@@ -3843,6 +3843,7 @@ pluginRuntimeRegistry.register(DISK_ANALYZER_PLUGIN_ID, {
 })
 
 function createToolWindow(hash: string, options: Electron.BrowserWindowConstructorOptions) {
+  const isRuler = hash === 'ruler'
   const win = new BrowserWindow({
     ...options,
     frame: false,
@@ -3854,7 +3855,8 @@ function createToolWindow(hash: string, options: Electron.BrowserWindowConstruct
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      spellcheck: false
+      spellcheck: false,
+      ...(isRuler ? { zoomFactor: 1.0 } : {})
     }
   })
   if (process.platform !== 'darwin') {
@@ -3863,6 +3865,21 @@ function createToolWindow(hash: string, options: Electron.BrowserWindowConstruct
   win.on('page-title-updated', (e) => e.preventDefault())
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event) => event.preventDefault())
+  if (isRuler) {
+    const lockRulerZoom = () => {
+      if (win.isDestroyed() || win.webContents.isDestroyed()) return
+      try {
+        win.webContents.setZoomLevel(0)
+        win.webContents.setZoomFactor(1)
+        void win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => undefined)
+      } catch {
+        // ignore
+      }
+    }
+    win.webContents.on('dom-ready', lockRulerZoom)
+    win.webContents.on('did-finish-load', lockRulerZoom)
+    win.webContents.on('zoom-changed', lockRulerZoom)
+  }
   win.on('hide', () => {
     if (!isQuitting) {
       if (process.platform === 'darwin') {
@@ -3872,7 +3889,10 @@ function createToolWindow(hash: string, options: Electron.BrowserWindowConstruct
       }
     }
   })
-  void win.loadURL(getRendererEntryBaseUrl() + '#' + hash).catch(() => {
+  const toolUrl = new URL(getRendererEntryBaseUrl())
+  if (isRuler) toolUrl.searchParams.set('mv_win', 'ruler')
+  toolUrl.hash = hash
+  void win.loadURL(toolUrl.href).catch(() => {
     if (!win.isDestroyed()) win.destroy()
   })
   return win
@@ -5147,6 +5167,7 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
       contextIsolation: true,
       nodeIntegration: false,
       spellcheck: false,
+      zoomFactor: 1.0,
       backgroundThrottling: false
     }
   })
@@ -5158,6 +5179,19 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
   applyOrbWindowPolicy(orbWindow)
 
   const win = orbWindow
+  const lockOrbZoom = () => {
+    if (win.isDestroyed() || win.webContents.isDestroyed()) return
+    try {
+      win.webContents.setZoomLevel(0)
+      win.webContents.setZoomFactor(1)
+      void win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => undefined)
+    } catch {
+      // ignore
+    }
+  }
+  win.webContents.on('dom-ready', lockOrbZoom)
+  win.webContents.on('did-finish-load', lockOrbZoom)
+  win.webContents.on('zoom-changed', lockOrbZoom)
   win.webContents.on('will-navigate', (event) => event.preventDefault())
   win.webContents.on('will-frame-navigate', (event) => event.preventDefault())
   win.webContents.on('will-redirect', (event) => event.preventDefault())
@@ -5236,6 +5270,7 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
   })
 
   const entry = new URL(rendererEntryUrl.split('#', 1)[0])
+  entry.searchParams.set('mv_win', 'orb')
   const parameters = new URLSearchParams({ theme: configStore.getAppConfig().theme })
   entry.hash = `orb?${parameters}`
   void win.loadURL(entry.href).catch((error) => {
@@ -8086,8 +8121,8 @@ function createWindow(): void {
 function isAppRenderer(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
   const frame = event.senderFrame
   if (!frame) return false
-  const expectedBase = rendererEntryUrl.split('#', 1)[0]
-  if (frame.url.split('#', 1)[0] !== expectedBase) return false
+  const expectedBase = rendererEntryUrl.split(/[?#]/, 1)[0]
+  if (frame.url.split(/[?#]/, 1)[0] !== expectedBase) return false
 
   if (
     mainWindow &&

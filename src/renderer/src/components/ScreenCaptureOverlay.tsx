@@ -381,7 +381,7 @@ export default function ScreenCaptureOverlay() {
           const cy = Math.max(0, Math.min(vh, Math.round(cutout.y)))
           const cw = Math.max(0, Math.min(vw - cx, Math.round(cutout.width)))
           const ch = Math.max(0, Math.min(vh - cy, Math.round(cutout.height)))
-          dimEl.style.clipPath = `polygon(evenodd, 0px 0px, ${vw}px 0px, ${vw}px ${vh}px, 0px ${vh}px, 0px 0px, ${cx}px ${cy}px, ${cx}px ${cy + ch}px, ${cx + cw}px ${cy + ch}px, ${cx + cw}px ${cy}px, ${cx}px ${cy}px)`
+          dimEl.style.clipPath = `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${cx}px ${cy}px, ${cx}px ${cy + ch}px, ${cx + cw}px ${cy + ch}px, ${cx + cw}px ${cy}px, ${cx}px ${cy}px)`
         }
       }
 
@@ -744,7 +744,12 @@ export default function ScreenCaptureOverlay() {
     })
     const onResize = () => {
       if (!sessionRef.current) return
-      setViewport({ width: window.innerWidth, height: window.innerHeight })
+      if (window.innerWidth < 64 || window.innerHeight < 64) return
+      const nextW = Math.round(window.innerWidth)
+      const nextH = Math.round(window.innerHeight)
+      setViewport((prev) =>
+        prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }
+      )
     }
     window.addEventListener('resize', onResize)
     return () => {
@@ -866,11 +871,17 @@ export default function ScreenCaptureOverlay() {
               }
               return { ...prev, windowBounds: actualBounds }
             })
-            if (actualBounds.width >= 64 && actualBounds.height >= 64) {
+            // Prefer actual live CSS viewport dimensions (>= 64px) over OS DIP bounds so pointer
+            // coordinates, dim mask, and crop scaling stay 1:1 aligned across 100% of the screen.
+            const liveW =
+              window.innerWidth >= 64 ? Math.round(window.innerWidth) : Math.round(actualBounds.width)
+            const liveH =
+              window.innerHeight >= 64 ? Math.round(window.innerHeight) : Math.round(actualBounds.height)
+            if (liveW >= 64 && liveH >= 64) {
               setViewport((prev) =>
-                prev.width === actualBounds.width && prev.height === actualBounds.height
+                prev.width === liveW && prev.height === liveH
                   ? prev
-                  : { width: actualBounds.width, height: actualBounds.height }
+                  : { width: liveW, height: liveH }
               )
             }
           })
