@@ -264,6 +264,15 @@ export function OrbPluginMenuWindow() {
     const unsubReset = window.api.onOrbMenuReset(() => {
       resetTransientView()
     })
+    // Ack after the fresh snapshot/reset has been committed and painted (double rAF),
+    // so the main process reveals the panel without flashing the previous frame.
+    const unsubReveal = window.api.onOrbMenuReveal((token) => {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          void window.api.orbMenuPainted(token).catch(() => undefined)
+        })
+      })
+    })
     const onFocus = () => {
       if (viewRef.current === 'grid' && !shortcutTargetRef.current && !renameTargetRef.current) {
         searchRef.current?.focus()
@@ -281,6 +290,7 @@ export function OrbPluginMenuWindow() {
       unsubStatus()
       unsubData()
       unsubReset()
+      unsubReveal()
     }
   }, [applySnapshot, refreshData, resetTransientView])
 

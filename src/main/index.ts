@@ -401,6 +401,8 @@ let orbMenuWindow: BrowserWindow | null = null
 let orbMenuReady = false
 let orbMenuPendingShow = false
 let orbMenuPendingShowTimer: ReturnType<typeof setTimeout> | null = null
+let orbMenuRevealToken = 0
+let orbMenuRevealTimer: ReturnType<typeof setTimeout> | null = null
 let lastOrbMenuDataKey = ''
 let orbMenuPrewarmTimer: ReturnType<typeof setTimeout> | null = null
 let orbMenuResizing = false
@@ -4922,6 +4924,7 @@ function closeOrbMenuWindow(options?: {
 }): void {
   stopOrbMenuResizeLoop()
   stopOrbMenuDragLoop()
+  cancelOrbMenuPaintReveal()
   if (orbMenuPendingShowTimer) {
     clearTimeout(orbMenuPendingShowTimer)
     orbMenuPendingShowTimer = null
@@ -5688,7 +5691,13 @@ function revealOrbMenuWindow(): void {
     hideMainWindowForIsolation(true)
   }
   cancelExternalAppSwitchCheck()
-  restoreWindowOpacityForReveal(menuWin)
+  // macOS keeps the panel transparent until the renderer paints the fresh snapshot, so the
+  // previous session's frame (search text, hover highlight, stale badges) never flashes on show.
+  const revealToken = ++orbMenuRevealToken
+  suppressWindowOpacityForIsolation(menuWin)
+  if (orbMenuRevealTimer) clearTimeout(orbMenuRevealTimer)
+  orbMenuRevealTimer = setTimeout(() => finishOrbMenuPaintReveal(revealToken), 120)
+  menuWin.webContents.send('orb:menu-reveal', revealToken)
   menuWin.show()
   if (plan.stealAppFocus && process.platform === 'darwin') {
     app.focus({ steal: true })
@@ -5700,6 +5709,25 @@ function revealOrbMenuWindow(): void {
     // On Windows, show() already activates & raises the HWND in a single DWM transition;
     // only focus if not yet active so Win32 never runs a second reveal pass.
     menuWin.focus()
+  }
+}
+
+function finishOrbMenuPaintReveal(token: number): void {
+  if (token !== orbMenuRevealToken) return
+  if (orbMenuRevealTimer) {
+    clearTimeout(orbMenuRevealTimer)
+    orbMenuRevealTimer = null
+  }
+  if (orbMenuOpen && orbMenuWindow && !orbMenuWindow.isDestroyed()) {
+    restoreWindowOpacityForReveal(orbMenuWindow)
+  }
+}
+
+function cancelOrbMenuPaintReveal(): void {
+  orbMenuRevealToken++
+  if (orbMenuRevealTimer) {
+    clearTimeout(orbMenuRevealTimer)
+    orbMenuRevealTimer = null
   }
 }
 
@@ -5841,6 +5869,7 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
       orbMenuPendingShowTimer = null
     }
     if (orbMenuWindow === menuWin) {
+      cancelOrbMenuPaintReveal()
       orbMenuWindow = null
       orbMenuReady = false
       lastOrbMenuDataKey = ''
@@ -7988,7 +8017,7 @@ function createWindow(): void {
   mainWindow.on('focus', () => {
     if (
       process.platform === 'darwin' &&
-      mainWindowBuriedBehindExternalApp &&
+      (mainWindowBuriedBehindExternalApp || (orbMenuTransitioning && orbMenuOpenedFromBackground)) &&
       Date.now() - mainWindowIntentionalRevealAt > 400 &&
       isCursorOnOrbWindow()
     ) {
@@ -8263,6 +8292,7 @@ function registerIpcHandlers(): void {
           'orb:get-status',
           'orb:update-prefs',
           'orb:get-menu-data',
+          'orb:menu-painted',
           'orb:launch-plugin',
           'orb:move-plugin',
           'orb:toggle-plugin-pin',
@@ -10032,6 +10062,9 @@ function registerIpcHandlers(): void {
   handle('orb:double-click', () => handleOrbDoubleClick())
   handle('orb:context-menu', () => showOrbContextMenu())
   handle('orb:get-menu-data', () => getOrbMenuDataSnapshot())
+  handle('orb:menu-painted', (_e, token: unknown) => {
+    if (typeof token === 'number') finishOrbMenuPaintReveal(token)
+  })
   handle('orb:launch-plugin', (_e, pluginId: unknown) => {
     const fromBackground = orbMenuOpenedFromBackground
     orbMenuDismissedByOrbFocus = false
@@ -14730,10 +14763,11 @@ app.whenReady().then(async () => {
     app.on('did-resign-active', () => {
       if (isQuitting) return
       setImmediate(ensureOrbAlwaysVisible)
-      if (isWindowTransitioning()) return
+      // Record a buried mainWindow even mid-transition so the next orb click always pre-isolates it.
       if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isFocused()) {
         mainWindowBuriedBehindExternalApp = true
       }
+      if (isWindowTransitioning()) return
       for (const entry of Array.from(standalonePluginWindows.values())) {
         if (entry.pinned || entry.hidden || entry.win.isDestroyed() || !entry.win.isVisible()) {
           continue

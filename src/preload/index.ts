@@ -777,6 +777,12 @@ export const api = {
     ipcRenderer.on('orb:menu-reset', handler)
     return () => ipcRenderer.removeListener('orb:menu-reset', handler)
   },
+  onOrbMenuReveal: (callback: (token: number) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, token: number) => callback(token)
+    ipcRenderer.on('orb:menu-reveal', handler)
+    return () => ipcRenderer.removeListener('orb:menu-reveal', handler)
+  },
+  orbMenuPainted: (token: number): Promise<void> => ipcRenderer.invoke('orb:menu-painted', token),
   onOrbStatusChanged: (callback: (status: FloatingOrbStatus) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, status: FloatingOrbStatus) => callback(status)
     ipcRenderer.on('orb:status-changed', handler)
