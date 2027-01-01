@@ -133,11 +133,6 @@ interface HomeDashboardProps {
   beforeWrite: () => Promise<boolean>
   onChanged: () => Promise<void>
   onOpenAi: () => void
-  onOpenAiHub?: (tab?: 'overview' | 'tokens' | 'conversations' | 'extensions') => void
-  aiConfigured?: boolean
-  onAskMyNotes?: (question: string) => void
-  onAiDailyReview?: () => void
-  onAiWeeklyReport?: () => void
   plugins?: InstalledPluginRecord[]
   pluginsLoading?: boolean
   pluginActions: PluginCardActions
@@ -272,11 +267,6 @@ export const HomeDashboard = memo(function HomeDashboard({
   beforeWrite,
   onChanged,
   onOpenAi,
-  onOpenAiHub,
-  aiConfigured = false,
-  onAskMyNotes,
-  onAiDailyReview,
-  onAiWeeklyReport,
   plugins = [],
   pluginsLoading = false,
   pluginActions,
@@ -310,7 +300,6 @@ export const HomeDashboard = memo(function HomeDashboard({
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [createMenuOpen, setCreateMenuOpen] = useState(false)
-  const [askNotesInput, setAskNotesInput] = useState('')
   const createMenuButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!active) {
@@ -1283,84 +1272,6 @@ export const HomeDashboard = memo(function HomeDashboard({
               </div>
             </section>
           </div>
-
-          {/* 3.5 Unified Home AI Quick Command Strip (Ask Notes + Daily Review + Weekly Report) */}
-          {aiConfigured && (onAskMyNotes || onAiDailyReview || onAiWeeklyReport) && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                const q = askNotesInput.trim()
-                if (!q || !onAskMyNotes) return
-                setAskNotesInput('')
-                onAskMyNotes(q)
-              }}
-              className="mt-4 mv-surface-card flex items-center gap-2 rounded-xl px-3.5 py-2 hover:border-separator-strong focus-within:border-accent/60 focus-within:ring-[3px] focus-within:ring-accent/15 transition-[border-color,box-shadow]"
-            >
-              <Sparkles size={15} strokeWidth={1.75} className="text-accent shrink-0" aria-hidden="true" />
-              {onAskMyNotes ? (
-                <input
-                  type="text"
-                  value={askNotesInput}
-                  onChange={(e) => setAskNotesInput(e.target.value)}
-                  placeholder="问问我的笔记，或让 AI 整理总结…"
-                  aria-label="问问我的笔记"
-                  className="min-w-0 flex-1 bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none select-text"
-                />
-              ) : (
-                <span className="flex-1 text-footnote text-tertiary">AI 工作台快捷入口</span>
-              )}
-              <div className="flex items-center gap-1 shrink-0">
-                {askNotesInput.trim() ? (
-                  <Button type="submit" size="xs" variant="primary">
-                    提问
-                  </Button>
-                ) : (
-                  <>
-                    {onAiDailyReview && (
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="plain"
-                        onClick={onAiDailyReview}
-                      >
-                        今日回顾
-                      </Button>
-                    )}
-                    {onAiWeeklyReport && (
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="plain"
-                        onClick={onAiWeeklyReport}
-                      >
-                        七日总结
-                      </Button>
-                    )}
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="plain"
-                      onClick={() => {
-                        void window.api?.openPluginWindow?.('center', { initialText: '__ai_builder__' })
-                      }}
-                    >
-                      制作工具
-                    </Button>
-                    {onOpenAiHub && (
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="plain"
-                        onClick={() => onOpenAiHub('tokens')}
-                      >
-                        用量与费用
-                      </Button>
-                    )}
-                  </>
-                )}
-              </div>
-            </form>
-          )}
 
           {/* 4. Subtle Flat Overview Divider Toggle */}
           <div className="mv-home-footer-bar" role="region" aria-label="今日概览开关">
