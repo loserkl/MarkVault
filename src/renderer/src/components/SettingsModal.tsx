@@ -1596,27 +1596,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     {
       title: '工作台',
       items: [
-        { id: 'general', label: '通用', subtitle: '启动行为、称呼与笔记安全', group: '工作台', icon: SlidersHorizontal },
-        { id: 'appearance', label: '外观', subtitle: '主题配色、强调色与界面密度', group: '工作台', icon: Palette },
-        { id: 'editor', label: '编辑器', subtitle: '排版字号、默认视图与写作辅助', group: '工作台', icon: PenLine },
-        { id: 'shortcuts', label: '快捷键', subtitle: '全局与应用内快捷键', group: '工作台', icon: Keyboard },
-        { id: 'notifications', label: '提醒与通知', subtitle: '通知弹窗与新建提醒默认值', group: '工作台', icon: Bell }
+        { id: 'general', label: '通用', subtitle: '启动方式、桌面悬浮球与笔记安全', group: '工作台', icon: SlidersHorizontal },
+        { id: 'appearance', label: '外观', subtitle: '主题配色、背景图与界面密度', group: '工作台', icon: Palette },
+        { id: 'editor', label: '编辑器', subtitle: '字体排版、默认视图与写作体验', group: '工作台', icon: PenLine },
+        { id: 'shortcuts', label: '快捷键', subtitle: '全局触发键与应用内快捷键', group: '工作台', icon: Keyboard },
+        { id: 'notifications', label: '提醒与通知', subtitle: '通知方式、默认提醒与群机器人', group: '工作台', icon: Bell }
       ]
     },
     {
       title: '连接',
       items: [
-        { id: 'sync', label: '同步', subtitle: 'Git 远程仓库、同步策略与日志', group: '连接', icon: GitBranch },
-        { id: 'ai', label: 'AI 模型', subtitle: '模型档案、接口密钥与提示词', group: '连接', icon: Sparkles },
-        { id: 'mcp', label: 'AI 外部通道', subtitle: '通过 MCP 连接外部 AI 工具', group: '连接', icon: PlugZap }
+        { id: 'sync', label: '同步', subtitle: 'Git 远程仓库、同步频率与日志', group: '连接', icon: GitBranch },
+        { id: 'ai', label: 'AI 模型', subtitle: '模型档案、能力分配与隐私脱敏', group: '连接', icon: Sparkles },
+        { id: 'mcp', label: 'MCP 服务', subtitle: '连接 Cursor、Claude 等外部 AI 工具读写本地笔记', group: '连接', icon: PlugZap }
       ]
     },
     {
       title: '维护',
       items: [
-        { id: 'storage', label: '数据与备份', subtitle: '笔记库体检、本地快照与内存管理', group: '维护', icon: Database },
-        { id: 'tools', label: '工具与导入', subtitle: '常用内置工具与数据导入入口', group: '维护', icon: Wrench },
-        { id: 'about', label: '关于与隐私', subtitle: '版本更新、离线模式与网络审计', group: '维护', icon: Info }
+        { id: 'storage', label: '数据与备份', subtitle: '数据体检、本地快照与内存管理', group: '维护', icon: Database },
+        { id: 'tools', label: '工具与导入', subtitle: '内置效率工具与笔记导入入口', group: '维护', icon: Wrench },
+        { id: 'about', label: '关于与隐私', subtitle: '版本信息、软件更新与离线审计', group: '维护', icon: Info }
       ]
     }
   ]
@@ -1824,7 +1824,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <nav aria-label="设置分类" className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain mv-thin-scroll px-3 pb-3 mb-[8px] space-y-4">
               {navGroups.map((group) => (
                 <div key={group.title} className="space-y-0.5">
-                  <div className="px-2.5 pb-1 text-caption font-medium text-tertiary select-none">
+                  <div className="px-2.5 pb-1 text-micro font-semibold text-tertiary tracking-wider select-none">
                     {group.title}
                   </div>
                   {group.items.map((item) => {
@@ -1875,9 +1875,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className={`flex-1 min-h-0 min-w-0 flex flex-col bg-window ${isNarrow ? 'rounded-xl' : 'rounded-r-xl'}`}>
           <div
             ref={headerBarRef}
-            className={`mv-toolbar relative z-10 min-h-[58px] h-auto shrink-0 px-4 md:px-7 py-2.5 border-b border-hairline bg-window flex items-center justify-between gap-3 ${isNarrow ? 'rounded-t-xl' : 'rounded-tr-xl'}`}
+            className={`mv-toolbar relative z-10 min-h-[64px] h-auto shrink-0 px-4 md:px-7 py-3 border-b border-hairline bg-window flex items-center justify-between gap-3 ${isNarrow ? 'rounded-t-xl' : 'rounded-tr-xl'}`}
           >
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-3 min-w-0">
               {isNarrow ? (
                 <div className="w-32 sm:w-36 shrink-0">
                   <DropdownSelect
@@ -1895,12 +1895,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <>
                   <span
                     aria-hidden="true"
-                    className="w-8 h-8 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0"
+                    className="w-9 h-9 rounded-xl bg-accent-soft text-accent border border-accent/15 flex items-center justify-center shrink-0"
                   >
                     <ActiveTabIcon className="w-4 h-4" strokeWidth={1.75} />
                   </span>
                   <div className="min-w-0">
-                    <h3 className="text-callout font-semibold text-primary truncate leading-snug">
+                    <h3 className="text-headline font-semibold text-primary truncate leading-snug">
                       {activeNavItem.label}
                     </h3>
                     <p className="text-caption text-tertiary truncate leading-snug">
@@ -1919,7 +1919,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   有未保存修改
                 </span>
               ) : activeTabIsInstant && !isNarrow ? (
-                <span className="text-caption text-tertiary select-none whitespace-nowrap">
+                <span className="px-2.5 py-0.5 rounded-full bg-subtle/80 text-micro text-tertiary select-none whitespace-nowrap">
                   更改即保存
                 </span>
               ) : null}
@@ -3229,7 +3229,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* 2.6 Local Loopback MCP Bridge (External AI Harnesses) */}
               {tab === 'mcp' && (
-                <div data-guide-section="本地 MCP 通道">
+                <div data-guide-section="MCP 服务">
                   <McpBridgeSection onToast={onToast} />
                 </div>
               )}
@@ -3916,42 +3916,46 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {tab === 'about' && (
                 <div className="space-y-5">
                   <SettingsGroup title="关于 MarkVault">
-                    <SettingsRow
-                      label="版本"
-                      description={
-                        updateStatus?.runningHotBundle
-                          ? `热更新生效中（内置 v${updateStatus.builtinVersion}）`
-                          : 'Markdown 笔记应用'
-                      }
-                      control={
-                        <div className="flex items-center gap-2">
-                          <span className="text-body font-medium text-primary tabular-nums">
-                            v{updateStatus?.currentVersion || '0.2.0'}
-                          </span>
-                          {updateStatus?.runningHotBundle && (
-                            <span className="px-1.5 py-0.5 rounded-md text-caption font-medium bg-accent/15 text-accent">
-                              热更新
+                    <div className="mv-settings-about-hero px-4 py-4">
+                      <div className="flex items-start gap-3.5">
+                        <span
+                          aria-hidden="true"
+                          className="w-10 h-10 rounded-xl bg-accent-soft text-accent border border-accent/15 flex items-center justify-center shrink-0"
+                        >
+                          <PenLine className="w-5 h-5" strokeWidth={1.75} />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-headline font-semibold text-primary">MarkVault</span>
+                            <span className="px-2 py-0.5 rounded-full bg-subtle text-caption font-medium text-secondary tabular-nums">
+                              v{updateStatus?.currentVersion || '0.2.0'}
                             </span>
-                          )}
+                            {updateStatus?.runningHotBundle && (
+                              <span className="px-2 py-0.5 rounded-full text-caption font-medium bg-accent/15 text-accent">
+                                热更新
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-footnote text-secondary mt-1">
+                            {updateStatus?.runningHotBundle
+                              ? `本地优先的 Markdown 笔记与效率工作台 · 内置 v${updateStatus.builtinVersion}`
+                              : '本地优先的 Markdown 笔记与效率工作台'}
+                          </p>
                         </div>
-                      }
-                    />
-                    <SettingsRow
-                      label="作者"
-                      control={<span className="text-body text-secondary">{MARKVAULT_AUTHOR}</span>}
-                    />
-                    <SettingsRow
-                      label="运行平台"
-                      control={
-                        <span className="text-body text-secondary">
+                      </div>
+                      <div className="mt-3 pt-2.5 border-t border-hairline flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-tertiary">
+                        <span>作者：{MARKVAULT_AUTHOR}</span>
+                        <span aria-hidden="true" className="text-separator">·</span>
+                        <span>
+                          平台：
                           {appConfig.platform === 'darwin'
                             ? 'macOS (Apple Silicon / Intel)'
                             : appConfig.platform === 'win32'
                               ? 'Windows (x64 / ARM64)'
                               : appConfig.platform}
                         </span>
-                      }
-                    />
+                      </div>
+                    </div>
                     <SettingsRow
                       label="当前仓库路径"
                       description={appConfig.currentVaultPath || '未打开'}
@@ -4524,12 +4528,16 @@ function ThemePreview({ theme }: { theme: ThemeMode }) {
   )
 }
 
-const SettingsGroup: React.FC<{ title: string; children: React.ReactNode }> = ({
-  title,
-  children
-}) => (
+const SettingsGroup: React.FC<{
+  title: string
+  description?: string
+  children: React.ReactNode
+}> = ({ title, description, children }) => (
   <div className="space-y-2">
-    <div data-guide-section={title} className="px-1 text-caption font-semibold text-secondary tracking-wide">{title}</div>
+    <div data-guide-section={title} className="px-1 flex flex-wrap items-baseline justify-between gap-2">
+      <span className="text-caption font-semibold text-secondary tracking-wide">{title}</span>
+      {description && <span className="text-micro text-tertiary">{description}</span>}
+    </div>
     <div className="mv-settings-group overflow-hidden">
       {children}
     </div>

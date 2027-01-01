@@ -1260,10 +1260,10 @@ export class McpBridgeService {
   private assertWritePermission(required: 'safe-write' | 'read-write'): void {
     const mode = this.deps.getConfig().permissionMode
     if (required === 'safe-write' && mode === 'read-only') {
-      throw new Error('当前 MCP 通道处于「只读」模式，请在 MarkVault「设置 → 连接 → AI 外部通道 (MCP)」切换为「安全写入」或「完整读写」')
+      throw new Error('当前 MCP 服务处于「只读」模式，请在 MarkVault「设置 → 连接 → MCP 服务」切换为「安全写入」或「完整读写」')
     }
     if (required === 'read-write' && mode !== 'read-write') {
-      throw new Error('修改已有笔记需要「完整读写」权限，请在 MarkVault「设置 → 连接 → AI 外部通道 (MCP)」中切换，或改用 append_note 追加内容')
+      throw new Error('修改已有笔记需要「完整读写」权限，请在 MarkVault「设置 → 连接 → MCP 服务」中切换，或改用 append_note 追加内容')
     }
   }
 
@@ -1271,7 +1271,7 @@ export class McpBridgeService {
     const cfg = this.deps.getConfig()
     if (cfg.permissionMode !== 'read-write' || !cfg.allowDelete) {
       throw new Error(
-        '删除笔记或目录需要「完整读写」权限并开启「允许外部 AI 删除笔记与目录」，请在 MarkVault「设置 → 连接 → AI 外部通道」中开启'
+        '删除笔记或目录需要「完整读写」权限并开启「允许外部 AI 删除笔记与目录」，请在 MarkVault「设置 → 连接 → MCP 服务」中开启'
       )
     }
   }

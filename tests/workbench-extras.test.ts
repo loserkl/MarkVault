@@ -116,16 +116,15 @@ describe('Workbench Extra Plugins (Password/Crypto, Color, Text, Calc) & Clipboa
     expect(addDaysToIsoDate('2026-12-01', 10)).toBe('2026-12-11')
   })
 
-  it('registers all 4 new builtin plugins and wires macOS/Windows auto-paste IPC', () => {
+  it('registers kept builtin plugins and wires macOS/Windows auto-paste IPC', () => {
     const ids = new Set(WORKBENCH_PLUGIN_MANIFESTS.map((m) => m.id))
     expect(ids.has('builtin.password-crypto')).toBe(true)
-    expect(ids.has('builtin.color-studio')).toBe(true)
     expect(ids.has('builtin.text-studio')).toBe(true)
-    expect(ids.has('builtin.calc-converter')).toBe(true)
     expect(ids.has('builtin.code-gen')).toBe(true)
     expect(ids.has('builtin.image-studio')).toBe(true)
-    expect(ids.has('builtin.regex-lab')).toBe(true)
-    expect(ids.has('builtin.net-url-studio')).toBe(true)
+    expect(ids.has('builtin.cron-tool')).toBe(true)
+    expect(ids.has('builtin.sql-workbench')).toBe(true)
+    expect(ids.has('builtin.data-converter')).toBe(true)
 
     const mainSrc = fs.readFileSync(path.join(process.cwd(), 'src/main/index.ts'), 'utf8')
     expect(mainSrc).toContain('clipboard-history:paste-item')

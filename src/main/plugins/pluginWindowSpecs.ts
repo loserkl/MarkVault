@@ -14,14 +14,10 @@ function spec(width: number, height: number, minWidth: number, minHeight: number
 export const defaultWindowSpec = spec(1120, 740, 620, 420)
 export const STANDALONE_PLUGIN_WINDOW_SPECS: Readonly<Record<string, StandalonePluginWindowSpec>> = {
   'builtin.keep-awake': spec(460, 540, 380, 440, false, true, false, false),
-  'builtin.life-progress': spec(880, 640, 620, 460),
-  'builtin.text-card': spec(1060, 700, 680, 480),
   'builtin.screenshot-beautifier': spec(1120, 740, 720, 500),
-  'builtin.smart-ledger': spec(1040, 700, 680, 480),
   'builtin.universal-box': spec(1020, 680, 660, 460),
   'builtin.sticky-notes': spec(760, 540, 560, 420, false, true, false, false),
   'builtin.file-shelf': spec(460, 540, 360, 400, false, true, false, false),
-  'builtin.screen-ruler': spec(520, 420, 420, 360, false, true, false, false),
   'builtin.window-manager': spec(780, 580, 620, 440, false, true, false, false),
   'builtin.folder-search': spec(690, 500, 620, 420, true, false, false, false),
   'builtin.disk-analyzer': spec(1160, 760, 780, 540, true, false),

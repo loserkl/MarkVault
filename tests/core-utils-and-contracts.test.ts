@@ -499,7 +499,7 @@ describe('IPC & Built-in Plugin Wiring Contracts', () => {
         ...[...workbenchPlugins.matchAll(/id:\s*'(builtin\.[a-z0-9-]+)'/g)].map((m) => m[1])
       ])
     ]
-    expect(allIds.length).toBeGreaterThanOrEqual(34)
+    expect(allIds.length).toBeGreaterThanOrEqual(29)
 
     const unwired = allIds.filter((id) => !standaloneHost.includes(id))
     expect(unwired).toEqual([])

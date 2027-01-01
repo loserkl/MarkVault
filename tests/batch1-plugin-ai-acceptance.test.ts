@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { OFFICIAL_PLUGIN_CATALOG } from '../src/renderer/src/utils/officialPluginCatalog'
+import { OFFICIAL_BATCH1_UPGRADED_MANIFESTS } from '../src/shared/officialPluginUpgrades'
 import { executeSandboxedScriptPlugin } from '../src/renderer/src/utils/pluginRuntime'
 import { PluginScriptRunner } from '../src/main/plugins/scriptRunner'
 import { PluginStore } from '../src/main/plugins/pluginStore'
@@ -77,7 +78,7 @@ describe('Batch 1: 7 Official Local Extensions Correctness & Acceptance Samples'
   })
 
   it('ext.radix-unit-calc converts >32-bit integers with BigInt and separates SI MB vs IEC MiB', async () => {
-    const code = byId.get('ext.radix-unit-calc')!.scriptCode!
+    const code = OFFICIAL_BATCH1_UPGRADED_MANIFESTS['ext.radix-unit-calc'].scriptCode!
     const run = await executeSandboxedScriptPlugin(code, '4294967296\n1 MB\n1 MiB')
     expect(run.ok).toBe(true)
     if (run.ok) {
@@ -95,7 +96,7 @@ describe('Batch 1: 7 Official Local Extensions Correctness & Acceptance Samples'
   })
 
   it('ext.md-table-to-tsv preserves escaped pipes, separates pure TSV vs quoted CSV, and reports width mismatch', async () => {
-    const code = byId.get('ext.md-table-to-tsv')!.scriptCode!
+    const code = OFFICIAL_BATCH1_UPGRADED_MANIFESTS['ext.md-table-to-tsv'].scriptCode!
     const input = '| 部门 | 成员 |\n| --- | --- |\n| 研发\\|运维 | 甲,乙 |'
     const run = await executeSandboxedScriptPlugin(code, input)
     expect(run.ok).toBe(true)
@@ -163,7 +164,7 @@ describe('Batch 1: 7 Official Local Extensions Correctness & Acceptance Samples'
   })
 
   it('ext.password-gen uses CSPRNG exclusively (0 Math.random calls) and fails closed on CSPRNG error', () => {
-    const pwManifest = byId.get('ext.password-gen')!
+    const pwManifest = OFFICIAL_BATCH1_UPGRADED_MANIFESTS['ext.password-gen']
     expect(pwManifest.scriptCode).not.toContain('Math.random')
 
     const mathRandomSpy = vi.spyOn(Math, 'random')

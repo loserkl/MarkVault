@@ -473,27 +473,12 @@ export function resultForNote(text: string, pluginId: string, languageOverride?:
     'builtin.command-library': 'text',
     'builtin.document-diff': 'diff',
     'builtin.password-crypto': 'text',
-    'builtin.color-studio': 'css',
     'builtin.text-studio': 'text',
-    'builtin.calc-converter': 'text',
     'builtin.code-gen': 'java',
     'builtin.image-studio': 'text',
-    'builtin.regex-lab': 'text',
-    'builtin.net-url-studio': 'text',
-    'builtin.json-extract': 'json',
     'builtin.table-paste': '',
     'builtin.image-stitch': '',
-    'builtin.rich-paste': '',
-    'builtin.text-redact': 'text',
-    'builtin.scratch-note': '',
-    'builtin.text-count': '',
-    'builtin.list-reconcile': 'text',
-    'builtin.amount-tax': 'text',
-    'builtin.file-hash': 'text',
-    'builtin.pomodoro-focus': '',
-    'builtin.chinese-typography': '',
-    'builtin.jwt-inspector': '',
-    'builtin.uuid-mock': 'text'
+    'builtin.rich-paste': ''
   }
   const language = languageOverride === '' ? '' : (languageOverride ?? languages[pluginId])
   if (!language || isMarkdownFenceLanguage(language)) return text

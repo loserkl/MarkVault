@@ -113,20 +113,17 @@ describe('Built-in SQL IN / Excel Column Escape Plugin', () => {
 
 describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Tools & Sandboxed Execution)', () => {
   it.each([
-    { id: 'builtin.link-extract', category: 'text', icon: 'code' },
-    { id: 'builtin.task-filter', category: 'text', icon: 'table' },
     { id: 'builtin.keep-awake', category: 'format', icon: 'coffee' },
-    { id: 'builtin.life-progress', category: 'format', icon: 'hourglass' },
-    { id: 'builtin.text-card', category: 'text', icon: 'quote' },
     { id: 'builtin.screenshot-beautifier', category: 'format', icon: 'image-plus' },
-    { id: 'builtin.smart-ledger', category: 'data', icon: 'wallet' },
     { id: 'builtin.universal-box', category: 'data', icon: 'package' },
     { id: 'builtin.sticky-notes', category: 'text', icon: 'sticky-note' },
     { id: 'builtin.file-shelf', category: 'format', icon: 'inbox' },
-    { id: 'builtin.screen-ruler', category: 'format', icon: 'ruler' },
     { id: 'builtin.window-manager', category: 'format', icon: 'layout-grid' },
     { id: 'builtin.wifi-password', category: 'format', icon: 'wifi' },
-    { id: 'builtin.disk-analyzer', category: 'data', icon: 'hard-drive' }
+    { id: 'builtin.disk-analyzer', category: 'data', icon: 'hard-drive' },
+    { id: 'builtin.table-paste', category: 'data', icon: 'table' },
+    { id: 'builtin.image-stitch', category: 'format', icon: 'camera' },
+    { id: 'builtin.rich-paste', category: 'text', icon: 'file-text' }
   ])('lists and installs $id from Plugin Center without changing existing plugins', ({ id, category, icon }) => {
     const dir = makeTempDir()
     const store = new PluginStore(dir)
@@ -148,7 +145,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
   it('ignores retired optional plugins in saved lists and usage without removing private data', () => {
     const dir = makeTempDir()
     const retired = 'builtin.retired-tool'
-    const kept = 'builtin.life-progress'
+    const kept = 'builtin.keep-awake'
     const plugins = path.join(dir, 'plugins')
     const data = path.join(dir, 'plugin-data', 'retired-tool.json')
     fs.mkdirSync(plugins)
@@ -365,7 +362,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
 
   it('installs official online tools and restores their allowed frame origins on reload', () => {
     const webTools = OFFICIAL_PLUGIN_CATALOG.filter((manifest) => manifest.kind === 'web-tool')
-    expect(webTools.length).toBeGreaterThanOrEqual(13)
+    expect(webTools.length).toBeGreaterThanOrEqual(3)
 
     const dir = makeTempDir()
     const store = new PluginStore(dir)
@@ -474,7 +471,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
   })
 
   it('executes every official catalog plugin cleanly (transform & sandboxed Boop JS scripts) and terminates infinite loops', async () => {
-    expect(OFFICIAL_PLUGIN_CATALOG.length).toBeGreaterThanOrEqual(28)
+    expect(OFFICIAL_PLUGIN_CATALOG.length).toBeGreaterThanOrEqual(15)
     const ids = OFFICIAL_PLUGIN_CATALOG.map((m) => m.id)
     expect(new Set(ids).size).toBe(ids.length)
 
@@ -489,47 +486,39 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
           manifest.scriptCode,
           manifest.sampleInput ?? 'sample'
         )
-        if (manifest.id === 'ext.password-gen') {
-          // Official password-gen fails closed in raw sandbox (uses dedicated local CSPRNG, zero Math.random fallback)
-          expect(run.ok).toBe(false)
-        } else {
-          expect(run.ok, `script plugin ${manifest.id} failed: ${run.ok ? '' : run.error}`).toBe(true)
-          if (run.ok) expect(run.output.trim().length).toBeGreaterThan(0)
-        }
+        expect(run.ok, `script plugin ${manifest.id} failed: ${run.ok ? '' : run.error}`).toBe(true)
+        if (run.ok) expect(run.output.trim().length).toBeGreaterThan(0)
       }
     }
 
-    // Spot-check newly added everyday offline plugins produce expected structured outputs
+    // Spot-check kept everyday offline plugins produce expected structured outputs
     const byId = new Map(OFFICIAL_PLUGIN_CATALOG.map((m) => [m.id, m]))
-    const jwtRun = await executeSandboxedScriptPlugin(
-      byId.get('ext.jwt-decoder')!.scriptCode!,
-      byId.get('ext.jwt-decoder')!.sampleInput!
+    const caseWhenRun = executeTransformPlugin(
+      byId.get('ext.excel-two-col-case')!,
+      'SO01\t已完成\nSO02\t待发货'
     )
-    expect(jwtRun.ok).toBe(true)
-    if (jwtRun.ok) expect(jwtRun.output).toContain('"alg": "HS256"')
-
-    const setCompareRun = await executeSandboxedScriptPlugin(
-      byId.get('ext.list-set-compare')!.scriptCode!,
-      'A\nB\nC\n---\nB\nC\nD'
-    )
-    expect(setCompareRun.ok).toBe(true)
-    if (setCompareRun.ok) {
-      expect(setCompareRun.output).toContain('共同存在 A ∩ B (2)')
-      expect(setCompareRun.output).toContain('仅在 A 存在 (1)')
-      expect(setCompareRun.output).toContain('仅在 B 存在 (1)')
+    expect(caseWhenRun.ok).toBe(true)
+    if (caseWhenRun.ok) {
+      expect(caseWhenRun.output).toContain('CASE bill_type')
+      expect(caseWhenRun.output).toContain("WHEN 'SO01' THEN '已完成'")
     }
 
-    const radixRun = await executeSandboxedScriptPlugin(
-      byId.get('ext.radix-unit-calc')!.scriptCode!,
-      '0xFF\n4294967296\n1.5 GB\n1.5 GiB'
+    const logIdsRun = await executeSandboxedScriptPlugin(
+      byId.get('ext.log-extract-ids')!.scriptCode!,
+      'err SO2026001 retry SO2026001 ok PO2026002'
     )
-    expect(radixRun.ok).toBe(true)
-    if (radixRun.ok) {
-      expect(radixRun.output).toContain('DEC: 255')
-      expect(radixRun.output).toContain('HEX: 0x100000000')
-      expect(radixRun.output).toContain('1,500,000,000 B')
-      expect(radixRun.output).toContain('1536 MiB')
+    expect(logIdsRun.ok).toBe(true)
+    if (logIdsRun.ok) {
+      expect(logIdsRun.output).toContain('SO2026001')
+      expect(logIdsRun.output).toContain('PO2026002')
     }
+
+    const xmlRun = await executeSandboxedScriptPlugin(
+      byId.get('ext.xml-formatter')!.scriptCode!,
+      '<root><item id="1">hi</item></root>'
+    )
+    expect(xmlRun.ok).toBe(true)
+    if (xmlRun.ok) expect(xmlRun.output).toContain('<item id="1">hi</item>')
 
     // Infinite loop must be safely terminated by timeout
     const hung = await executeSandboxedScriptPlugin('function main() { while (true) {} }', 'hi', 120)
@@ -737,42 +726,37 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     }
   })
 
-  it('registers all 58 official catalog plugins (35 local + 23 web) and verifies all 10 new local plugins and 4 script bug fixes', async () => {
-    expect(OFFICIAL_PLUGIN_CATALOG).toHaveLength(58)
+  it('registers all 15 curated official catalog plugins (12 local + 3 web) and verifies key scripts', async () => {
+    expect(OFFICIAL_PLUGIN_CATALOG).toHaveLength(15)
     const webPlugins = OFFICIAL_PLUGIN_CATALOG.filter((m) => m.kind === 'web-tool')
     const localPlugins = OFFICIAL_PLUGIN_CATALOG.filter((m) => m.kind === 'script' || m.kind === 'transform')
     const aiPlugins = OFFICIAL_PLUGIN_CATALOG.filter((m) => m.kind === 'ai-tool')
-    expect(webPlugins).toHaveLength(23)
-    expect(localPlugins).toHaveLength(35)
+    expect(webPlugins).toHaveLength(3)
+    expect(localPlugins).toHaveLength(12)
     expect(aiPlugins).toHaveLength(0)
 
     const byId = new Map(OFFICIAL_PLUGIN_CATALOG.map((m) => [m.id, m]))
     for (const expectedId of [
-      'web.cyberchef',
-      'web.transform-tools',
-      'web.mermaid-live',
-      'web.json-crack',
-      'web.svgomg',
-      'web.sqlime',
-      'web.table-convert',
-      'web.regex101',
+      'web.youdao-translate',
       'web.devdocs',
-      'web.tailwind-play',
+      'web.excalidraw',
+      'ext.excel-to-sql-insert',
+      'ext.excel-to-md-table',
+      'ext.batch-tpl-generator',
+      'ext.json-api-doc',
+      'ext.excel-two-col-case',
       'ext.mybatis-sql-stitcher',
       'ext.ddl-dict-table',
-      'ext.json-api-doc',
-      'ext.query-json-bridge',
-      'ext.props-yaml-bridge',
-      'ext.number-batch-stats',
-      'ext.batch-tpl-generator',
-      'ext.log-timestamp-human',
       'ext.stacktrace-cleaner',
-      'ext.rmb-invoice-convert'
+      'ext.log-extract-ids',
+      'ext.log-timestamp-human',
+      'ext.curl-parser',
+      'ext.xml-formatter'
     ]) {
       expect(byId.has(expectedId), `missing plugin ${expectedId}`).toBe(true)
     }
 
-    // Bug fix 1: ext.excel-to-sql-insert preserves column alignment across empty headers & protects 19-digit Snowflake IDs
+    // ext.excel-to-sql-insert preserves column alignment across empty headers & protects 19-digit Snowflake IDs
     const sqlInsert = await executeSandboxedScriptPlugin(
       byId.get('ext.excel-to-sql-insert')!.scriptCode!,
       'id\t\tbill_no\n1866391029384756224\tignored\tSO01'
@@ -783,50 +767,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
       expect(sqlInsert.output).toContain("('1866391029384756224', 'SO01')")
     }
 
-    // Bug fix 2: ext.json-to-java-ts handles malformed JSON gracefully and escapes Java keywords & leading digits
-    const badJsonEntity = await executeSandboxedScriptPlugin(
-      byId.get('ext.json-to-java-ts')!.scriptCode!,
-      '{invalid'
-    )
-    expect(badJsonEntity.ok).toBe(false)
-
-    const safeJavaEntity = await executeSandboxedScriptPlugin(
-      byId.get('ext.json-to-java-ts')!.scriptCode!,
-      JSON.stringify({ class: 'A', '2fa_enabled': true, user_id: 1, userId: 2 })
-    )
-    expect(safeJavaEntity.ok).toBe(true)
-    if (safeJavaEntity.ok) {
-      expect(safeJavaEntity.output).toContain('private String classVal;')
-      expect(safeJavaEntity.output).toContain('private Boolean n2faEnabled;')
-      expect(safeJavaEntity.output).toContain('private Integer userId;')
-      expect(safeJavaEntity.output).toContain('private Integer userId2;')
-    }
-
-    // Bug fix 3: ext.jwt-decoder fails gracefully via postError on corrupted JWT segments
-    const badJwt = await executeSandboxedScriptPlugin(
-      byId.get('ext.jwt-decoder')!.scriptCode!,
-      'not_base64$$$.payload$$$.sig'
-    )
-    expect(badJwt.ok).toBe(false)
-    if (!badJwt.ok) {
-      expect(badJwt.error).toContain('JWT 解码失败')
-    }
-
-    // Bug fix 4: ext.env-json-convert preserves 19-digit Snowflake IDs and leading-zero codes
-    const envSnowflake = await executeSandboxedScriptPlugin(
-      byId.get('ext.env-json-convert')!.scriptCode!,
-      'SNOWFLAKE=1866391029384756224\nORG_CODE=0012\nPORT=8080'
-    )
-    expect(envSnowflake.ok).toBe(true)
-    if (envSnowflake.ok) {
-      expect(JSON.parse(envSnowflake.output)).toEqual({
-        SNOWFLAKE: '1866391029384756224',
-        ORG_CODE: '0012',
-        PORT: 8080
-      })
-    }
-
-    // Verify new local plugins end-to-end (including bidirectional & precision checks)
+    // Verify kept local plugins end-to-end
     const mybatis = await executeSandboxedScriptPlugin(
       byId.get('ext.mybatis-sql-stitcher')!.scriptCode!,
       "Preparing: SELECT '?' AS lit FROM t WHERE id = ? AND name = ? AND deleted = ?\nParameters: 1866391029384756224(Long), O'Brien(String), null"
@@ -846,65 +787,6 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     if (ddlDict.ok) {
       expect(ddlDict.output).toContain('### ord_bill（订单主表）')
       expect(ddlDict.output).toContain('| `bill_no` | `varchar(64)` | 是 | - | - | 单据编号 |')
-    }
-
-    const queryToJson = await executeSandboxedScriptPlugin(
-      byId.get('ext.query-json-bridge')!.scriptCode!,
-      'id=1866391029384756224&code=0012&ok=true&tag=a&tag=b'
-    )
-    expect(queryToJson.ok).toBe(true)
-    if (queryToJson.ok) {
-      expect(JSON.parse(queryToJson.output)).toEqual({
-        id: '1866391029384756224',
-        code: '0012',
-        ok: true,
-        tag: ['a', 'b']
-      })
-      const jsonBackToQuery = await executeSandboxedScriptPlugin(
-        byId.get('ext.query-json-bridge')!.scriptCode!,
-        queryToJson.output
-      )
-      expect(jsonBackToQuery.ok).toBe(true)
-      if (jsonBackToQuery.ok) {
-        expect(jsonBackToQuery.output).toBe('id=1866391029384756224&code=0012&ok=true&tag=a&tag=b')
-      }
-    }
-
-    const propsToYaml = await executeSandboxedScriptPlugin(
-      byId.get('ext.props-yaml-bridge')!.scriptCode!,
-      'server.port=8080\nspring.app.name=scm'
-    )
-    expect(propsToYaml.ok).toBe(true)
-    if (propsToYaml.ok) {
-      expect(propsToYaml.output).toContain('server:\n  port: 8080')
-      const yamlToProps = await executeSandboxedScriptPlugin(
-        byId.get('ext.props-yaml-bridge')!.scriptCode!,
-        propsToYaml.output
-      )
-      expect(yamlToProps.ok).toBe(true)
-      if (yamlToProps.ok) {
-        expect(yamlToProps.output).toBe('server.port=8080\nspring.app.name=scm')
-      }
-    }
-
-    const stats = await executeSandboxedScriptPlugin(
-      byId.get('ext.number-batch-stats')!.scriptCode!,
-      'A 0.1\nB 0.2\nC 0.3'
-    )
-    expect(stats.ok).toBe(true)
-    if (stats.ok) {
-      expect(stats.output).toContain('精确合计：0.60')
-      expect(stats.output).toContain('算术均值：0.20')
-    }
-
-    const rmb = await executeSandboxedScriptPlugin(
-      byId.get('ext.rmb-invoice-convert')!.scriptCode!,
-      '12345.67\n壹万贰仟叁佰肆拾伍元陆角柒分'
-    )
-    expect(rmb.ok).toBe(true)
-    if (rmb.ok) {
-      expect(rmb.output).toContain('壹万贰仟叁佰肆拾伍元陆角柒分')
-      expect(rmb.output).toContain('¥12,345.67')
     }
 
     const stackClean = executeTransformPlugin(

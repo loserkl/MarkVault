@@ -103,7 +103,7 @@ function forwardToMarkVault(bridge, payload) {
 }
 
 const OFFLINE_HINT =
-  'MarkVault 当前未运行或未开启 MCP 外部通道。请先启动 MarkVault，并在「设置 → 连接 → AI 外部通道 (MCP)」中开启服务后重试。'
+  'MarkVault 当前未运行或未开启本地 MCP 服务。请先启动 MarkVault，并在「设置 → 连接 → MCP 服务」中开启后重试。'
 
 async function handleMessage(msg, useContentLength) {
   if (!msg || typeof msg !== 'object') return

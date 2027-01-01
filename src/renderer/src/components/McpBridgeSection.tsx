@@ -8,7 +8,9 @@ import {
   Copy,
   FolderOpen,
   KeyRound,
+  Lock,
   Plug,
+  PlugZap,
   RefreshCw,
   ShieldCheck,
   Trash2
@@ -332,7 +334,7 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
   if (loading || !status) {
     return (
       <div className="mv-settings-group px-4 py-5 text-footnote text-tertiary">
-        正在加载 MCP 通道…
+        正在加载 MCP 服务…
       </div>
     )
   }
@@ -375,132 +377,250 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
   const steps = [
     {
       num: '1',
-      title: '开启通道',
-      done: status.running,
-      sub: status.running ? `已运行 :${status.port}` : '打开下方总开关'
+      title: '开启服务',
+      done: status.running
     },
     {
       num: '2',
-      title: '一键接入',
-      done: installedCount > 0,
-      sub: installedCount > 0 ? `已接入 ${installedCount} 款工具` : '选下方 AI 工具'
+      title: '接入客户端',
+      done: installedCount > 0
     },
     {
       num: '3',
-      title: '重启开用',
-      done: false,
-      sub: '对话直接指定目录'
+      title: '重启生效',
+      done: false
     }
   ]
 
   return (
     <div className="space-y-5">
-      {/* 1. Compact 3-Step Guide */}
-      <div className="space-y-2">
-        <div className="px-1 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-caption font-semibold text-secondary tracking-wide">
-            3 步接入
-          </span>
-          <span className="text-micro text-tertiary">
-            仅本机通信，修改配置后自动生效
-          </span>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          {steps.map((step) => (
-            <div
-              key={step.num}
-              className="px-3 py-2.5 rounded-xl border border-separator bg-chrome flex items-center gap-2.5"
-            >
+      {/* 1. Hero Status & Intro Card */}
+      <div className="mv-settings-group overflow-hidden">
+        <div
+          className="px-4 py-4 mv-mcp-hero-banner"
+          data-running={status.running ? 'true' : undefined}
+        >
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-start gap-3 min-w-0 flex-1">
               <span
-                className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-micro font-semibold shrink-0 ${
-                  step.done ? 'bg-success/15 text-success' : 'bg-accent-soft text-accent'
+                aria-hidden="true"
+                className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
+                  status.running
+                    ? 'bg-accent-soft text-accent border-accent/15'
+                    : 'bg-subtle text-tertiary border-separator'
                 }`}
               >
-                {step.done ? <Check className="w-3 h-3" strokeWidth={2} /> : step.num}
+                <PlugZap className="w-4 h-4" strokeWidth={1.75} />
               </span>
-              <div className="min-w-0">
-                <div className="text-footnote font-medium text-primary leading-tight">
-                  {step.title}
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-callout font-semibold text-primary">本地 MCP 服务</span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-micro font-medium tabular-nums ${
+                      status.running
+                        ? 'bg-success/10 text-success'
+                        : status.lastError
+                          ? 'bg-danger/10 text-danger'
+                          : 'bg-subtle text-tertiary'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                        status.running
+                          ? 'bg-success'
+                          : status.lastError
+                            ? 'bg-danger'
+                            : 'bg-tertiary/60'
+                      }`}
+                    />
+                    {status.running && status.port
+                      ? `运行中 · :${status.port}`
+                      : status.lastError
+                        ? '异常'
+                        : '未开启'}
+                  </span>
                 </div>
-                <div className="text-micro text-tertiary truncate mt-0.5">{step.sub}</div>
+                <p className="text-footnote text-secondary mt-1 leading-relaxed">
+                  通过标准 Model Context Protocol，让 Cursor、Claude Code、Codex、Antigravity 等外部 AI 工具直接检索、阅读与整理当前笔记库。
+                </p>
               </div>
             </div>
-          ))}
+            <div className="shrink-0 pt-1">
+              <Switch
+                ariaLabel="启用本地 MCP 服务"
+                checked={status.enabled}
+                disabled={busy}
+                onChange={(enabled) =>
+                  void handleUpdateConfig(
+                    { enabled },
+                    enabled ? '已开启本地 MCP 服务' : '已关闭本地 MCP 服务'
+                  )
+                }
+              />
+            </div>
+          </div>
         </div>
-        <div className="px-1 flex flex-wrap items-center gap-1.5">
-          <span className="text-micro text-tertiary mr-0.5">试试直接对 AI 说：</span>
-          {QUICK_DIALOG_EXAMPLES.map((ex) => (
-            <Button
-              key={ex.id}
-              size="xs"
-              variant="secondary"
-              icon={
-                copiedKey === ex.id ? (
-                  <Check className="w-3 h-3 text-success" strokeWidth={1.75} />
-                ) : (
-                  <Copy className="w-3 h-3" strokeWidth={1.75} />
-                )
-              }
-              onClick={() => void handleCopy(ex.id, ex.prompt, `示例「${ex.label}」`)}
-            >
-              {ex.label}
-            </Button>
-          ))}
+
+        {status.lastError && (
+          <div className="px-4 py-2.5 bg-danger/10 text-danger text-caption flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+            <span className="min-w-0 flex-1">{status.lastError}</span>
+          </div>
+        )}
+
+        <div className="px-4 py-2.5 bg-chrome/60 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-caption text-tertiary">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <span className="inline-flex items-center gap-1">
+              <ShieldCheck className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
+              仅本机回环
+            </span>
+            <span aria-hidden="true" className="text-separator">·</span>
+            <span className="inline-flex items-center gap-1">
+              <Lock className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
+              隐私笔记隔离
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-micro">
+            {steps.map((step, idx) => (
+              <React.Fragment key={step.num}>
+                {idx > 0 && (
+                  <span aria-hidden="true" className="text-separator">→</span>
+                )}
+                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span
+                    className={`inline-flex h-4 w-4 items-center justify-center rounded-full text-micro font-semibold shrink-0 ${
+                      step.done
+                        ? 'bg-success/15 text-success'
+                        : 'bg-subtle text-secondary'
+                    }`}
+                  >
+                    {step.done ? <Check className="w-2.5 h-2.5" strokeWidth={2} /> : step.num}
+                  </span>
+                  <span className={step.done ? 'text-primary font-medium' : 'text-tertiary'}>
+                    {step.title}
+                  </span>
+                </span>
+              </React.Fragment>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* 2. Bridge Status & Permissions */}
+      {/* 2. One-click Client Setup */}
       <div className="space-y-2">
-        <div className="px-1 text-caption font-semibold text-secondary tracking-wide">
-          通道与权限
-        </div>
-        <div className="mv-settings-group overflow-hidden divide-y divide-separator/70">
-          <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className={`h-2 w-2 rounded-full shrink-0 ${
-                    status.running ? 'bg-success' : status.lastError ? 'bg-danger' : 'bg-tertiary/60'
-                  }`}
-                />
-                <span className="text-body font-medium text-primary">启用本地 AI MCP 通道</span>
-                <span
-                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-micro font-medium ${
-                    status.running ? 'bg-success/10 text-success' : 'bg-subtle text-tertiary'
-                  }`}
-                >
-                  {status.running && status.port ? `127.0.0.1:${status.port}` : '未开启'}
-                </span>
-              </div>
-              <div className="text-caption text-tertiary mt-1 flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
-                <span>
-                  仅本机回环访问 · 密码文档与加锁笔记隔离 ·{' '}
-                  {status.allowDelete ? '删除将移入废纸篓' : '默认禁止删除'}
-                </span>
-              </div>
-            </div>
-            <Switch
-              ariaLabel="启用本地 AI MCP 通道"
-              checked={status.enabled}
-              disabled={busy}
-              onChange={(enabled) =>
-                void handleUpdateConfig(
-                  { enabled },
-                  enabled ? '已开启本地 MCP 通道' : '已关闭本地 MCP 通道'
-                )
-              }
-            />
+        <div className="px-1 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-caption font-semibold text-secondary tracking-wide">
+              客户端接入
+            </span>
+            {installedCount > 0 && (
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-micro font-medium bg-success/10 text-success tabular-nums">
+                已接入 {installedCount}
+              </span>
+            )}
           </div>
-
-          {status.lastError && (
-            <div className="px-4 py-2.5 bg-danger/10 text-danger text-caption flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-              <span className="min-w-0 flex-1">{status.lastError}</span>
+          <span className="text-micro text-tertiary">
+            自动合并配置，不影响原有服务
+          </span>
+        </div>
+        <div className="mv-settings-group overflow-hidden">
+          <div
+            className="p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+            data-guide-target="mcp-clients-grid"
+          >
+            {visibleClients.map((client) => {
+              const isInstalling = installingId === client.id
+              return (
+                <div
+                  key={client.id}
+                  title={client.configPath}
+                  className="px-3.5 py-2.5 rounded-xl border border-separator/80 bg-chrome/60 hover:border-separator-strong transition-colors flex items-center justify-between gap-2.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-footnote font-medium text-primary truncate">
+                        {client.name}
+                      </span>
+                      {client.installed ? (
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-micro font-medium bg-success/10 text-success shrink-0">
+                          <CheckCircle2 className="w-3 h-3" strokeWidth={1.75} />
+                          已接入
+                        </span>
+                      ) : client.detected ? (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-micro font-medium bg-accent-soft text-accent shrink-0">
+                          已检测
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="text-micro font-mono text-tertiary truncate mt-0.5">
+                      {shortenPath(client.configPath)}
+                    </div>
+                  </div>
+                  <Button
+                    size="xs"
+                    variant={client.installed ? 'secondary' : 'primary'}
+                    loading={isInstalling}
+                    disabled={installingId !== null}
+                    icon={<Plug className="w-3 h-3" strokeWidth={1.75} />}
+                    onClick={() => void handleInstallClient(client.id, client.name)}
+                  >
+                    {client.installed ? '更新' : '接入'}
+                  </Button>
+                </div>
+              )
+            })}
+          </div>
+          {detectedClients.length > 0 && undetectedClients.length > 0 && (
+            <div className="px-3.5 py-2 border-t border-separator/70 flex items-center justify-between gap-2">
+              <span className="text-micro text-tertiary">
+                其他未检测到：{undetectedClients.map((c) => c.name).join('、')}
+              </span>
+              <Button
+                size="xs"
+                variant="plain"
+                icon={
+                  showAllClients ? (
+                    <ChevronUp className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  )
+                }
+                onClick={() => setShowAllClients((v) => !v)}
+              >
+                {showAllClients ? '收起' : `展开全部 (${status.clients.length})`}
+              </Button>
             </div>
           )}
+          <div className="px-3.5 py-2.5 bg-chrome/40 border-t border-separator/70 flex flex-wrap items-center gap-1.5">
+            <span className="text-micro text-tertiary mr-0.5">试试对 AI 说：</span>
+            {QUICK_DIALOG_EXAMPLES.map((ex) => (
+              <Button
+                key={ex.id}
+                size="xs"
+                variant="secondary"
+                icon={
+                  copiedKey === ex.id ? (
+                    <Check className="w-3 h-3 text-success" strokeWidth={1.75} />
+                  ) : (
+                    <Copy className="w-3 h-3" strokeWidth={1.75} />
+                  )
+                }
+                onClick={() => void handleCopy(ex.id, ex.prompt, `示例「${ex.label}」`)}
+              >
+                {ex.label}
+              </Button>
+            ))}
+          </div>
+        </div>
+      </div>
 
+      {/* 3. Permissions & Connection */}
+      <div className="space-y-2">
+        <div className="px-1 text-caption font-semibold text-secondary tracking-wide">
+          权限与连接
+        </div>
+        <div className="mv-settings-group overflow-hidden">
           <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <div className="min-w-0 flex-1 basis-[200px]">
               <div className="text-body font-medium text-primary">写入权限</div>
@@ -572,7 +692,7 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
 
           <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 flex-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="text-body font-medium text-primary">端口与密钥</span>
+              <span className="text-body font-medium text-primary">端口与访问密钥</span>
               <span className="inline-flex items-center gap-1 font-mono text-caption text-tertiary">
                 <KeyRound className="w-3.5 h-3.5" strokeWidth={1.75} />
                 {status.tokenPreview || '开启后生成'}
@@ -611,95 +731,14 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
         </div>
       </div>
 
-      {/* 3. One-click Mainstream AI Clients */}
-      <div className="space-y-2">
-        <div className="px-1 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-caption font-semibold text-secondary tracking-wide">
-            一键接入主流 AI 工具
-          </span>
-          <span className="text-micro text-tertiary">
-            自动合并配置，不影响原有 MCP 服务
-          </span>
-        </div>
-        <div className="mv-settings-group overflow-hidden">
-          <div
-            className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2"
-            data-guide-target="mcp-clients-grid"
-          >
-            {visibleClients.map((client) => {
-              const isInstalling = installingId === client.id
-              return (
-                <div
-                  key={client.id}
-                  title={client.configPath}
-                  className="px-3 py-2.5 rounded-lg border border-separator/80 bg-chrome flex items-center justify-between gap-2.5"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-footnote font-medium text-primary truncate">
-                        {client.name}
-                      </span>
-                      {client.installed ? (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-micro font-medium bg-success/10 text-success shrink-0">
-                          <CheckCircle2 className="w-3 h-3" strokeWidth={1.75} />
-                          已接入
-                        </span>
-                      ) : client.detected ? (
-                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-micro font-medium bg-accent-soft text-accent shrink-0">
-                          已检测
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="text-micro font-mono text-tertiary truncate mt-0.5">
-                      {shortenPath(client.configPath)}
-                    </div>
-                  </div>
-                  <Button
-                    size="xs"
-                    variant={client.installed ? 'secondary' : 'primary'}
-                    loading={isInstalling}
-                    disabled={installingId !== null}
-                    icon={<Plug className="w-3 h-3" strokeWidth={1.75} />}
-                    onClick={() => void handleInstallClient(client.id, client.name)}
-                  >
-                    {client.installed ? '更新' : '接入'}
-                  </Button>
-                </div>
-              )
-            })}
-          </div>
-          {detectedClients.length > 0 && undetectedClients.length > 0 && (
-            <div className="px-3 py-2 border-t border-separator/70 flex items-center justify-between gap-2">
-              <span className="text-micro text-tertiary">
-                其他未检测到：{undetectedClients.map((c) => c.name).join('、')}
-              </span>
-              <Button
-                size="xs"
-                variant="plain"
-                icon={
-                  showAllClients ? (
-                    <ChevronUp className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  )
-                }
-                onClick={() => setShowAllClients((v) => !v)}
-              >
-                {showAllClients ? '收起' : `展开全部 (${status.clients.length})`}
-              </Button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* 4. Manual Config & Project Archive Rules */}
+      {/* 4. Manual Config & Archive Rules */}
       <div className="space-y-2" data-guide-target="mcp-snippets">
         <div className="px-1 flex flex-wrap items-center justify-between gap-2">
           <span className="text-caption font-semibold text-secondary tracking-wide">
-            手动配置与项目规则
+            手动配置与归档规则
           </span>
           <span className="text-micro text-tertiary">
-            其他 MCP 客户端可复制通用 JSON
+            其他客户端可复制配置片段
           </span>
         </div>
         <div className="mv-settings-group overflow-hidden">
@@ -714,7 +753,7 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
                 { value: 'claude', label: 'Claude' },
                 { value: 'codex', label: 'Codex' },
                 { value: 'http', label: 'HTTP' },
-                { value: 'prompt', label: '项目规则' }
+                { value: 'prompt', label: '归档规则' }
               ]}
             />
             <Button

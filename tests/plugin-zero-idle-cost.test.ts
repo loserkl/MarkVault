@@ -91,7 +91,7 @@ describe('plugin runtime lifecycle', () => {
   })
 
   it('excludes system windows from hover and resident prewarming and preserves compact clipboard geometry', () => {
-    for (const name of ['keep-awake', 'sticky-notes', 'screen-ruler', 'file-shelf', 'window-manager']) {
+    for (const name of ['keep-awake', 'sticky-notes', 'file-shelf', 'window-manager']) {
       const id = 'builtin.' + name
       expect(NON_PREWARM_PLUGIN_IDS.has(id)).toBe(true)
       expect(STANDALONE_PLUGIN_WINDOW_SPECS[id].allowPrewarm).toBe(false)

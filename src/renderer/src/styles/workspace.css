@@ -1185,6 +1185,7 @@ textarea.mv-document-title {
 }
 
 .mv-settings-nav-item {
+  position: relative;
   border: 1px solid transparent;
   color: var(--mv-text-secondary);
   transition:
@@ -1208,6 +1209,38 @@ textarea.mv-document-title {
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-control);
 }
 
+.mv-settings-nav-item[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  left: -6px;
+  top: 50%;
+  width: 3px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--mv-fill-accent);
+  transform: translateY(-50%);
+}
+
+.mv-mcp-hero-banner {
+  background: var(--mv-bg-elevated);
+}
+
+.mv-mcp-hero-banner[data-running='true'] {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--mv-fill-accent) 6%, var(--mv-bg-elevated)),
+    var(--mv-bg-elevated)
+  );
+}
+
+.mv-settings-about-hero {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--mv-fill-accent) 5%, var(--mv-bg-elevated)),
+    var(--mv-bg-elevated)
+  );
+}
+
 .mv-settings-quick-card {
   border: 1px solid var(--mv-separator);
   background: var(--mv-bg-chrome);
@@ -1215,13 +1248,15 @@ textarea.mv-document-title {
   transition:
     background-color var(--mv-dur-fast) var(--mv-ease-out),
     border-color var(--mv-dur-fast) var(--mv-ease-out),
-    box-shadow var(--mv-dur-fast) var(--mv-ease-out);
+    box-shadow var(--mv-dur-fast) var(--mv-ease-out),
+    transform var(--mv-dur-fast) var(--mv-ease-out);
 }
 
 .mv-settings-quick-card:hover {
   background: var(--mv-bg-elevated);
   border-color: var(--mv-separator-strong);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
+  transform: translateY(-1px);
 }
 
 .mv-settings-group {

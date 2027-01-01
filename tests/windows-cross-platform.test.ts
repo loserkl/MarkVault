@@ -444,13 +444,13 @@ describe('Windows (win32) Cross-Platform Compatibility & Whole-System Functional
       expect(dbA.getNote(remoteCreatedId)?.title).toBe('macOS 端新增笔记')
       expect(dbA.runHealthCheck().ok).toBe(true)
 
-      // 6. Core pre-installed built-ins (5), Workbench plugins, and 58-plugin Official Catalog
+      // 6. Core pre-installed built-ins (5), Workbench plugins, and 15-plugin Official Catalog
       const pluginStore = new PluginStore(userDataDir)
       const initialPlugins = pluginStore.listPlugins()
       expect(initialPlugins).toHaveLength(DEFAULT_INSTALLED_BUILTIN_IDS.length)
       expect(initialPlugins.some((p) => p.manifest.id === 'builtin.clipboard-history')).toBe(true)
       expect(initialPlugins.some((p) => p.manifest.id === 'builtin.screenshot-pin')).toBe(true)
-      expect(OFFICIAL_PLUGIN_CATALOG).toHaveLength(58)
+      expect(OFFICIAL_PLUGIN_CATALOG).toHaveLength(15)
       const ocrManifest = WORKBENCH_PLUGIN_MANIFESTS.find((m) => m.id === 'builtin.ocr-tool')!
       expect(ocrManifest).toBeDefined()
       const afterOcrInstall = pluginStore.installManifest(ocrManifest)
