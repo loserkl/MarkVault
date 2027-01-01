@@ -1,6 +1,6 @@
 import { FeatureBoundary } from '../../ui/FeatureBoundary'
 /**
- * 首页工作台：顶部操作区 → 插件工作台置顶 → 最近编辑 / 今日闪念 / 待办与提醒三栏 → 按需展开今日概览与笔记待办。
+ * 首页工作台：顶部操作区 → 插件工作台置顶 → 写作统计与知识库导航 → 最近编辑 / 今日闪念 / 待办与提醒三栏 → 笔记待办通栏。
  * 作者：Xuesong Tang
  */
 import { isPageGuidePreparing } from '../../ui/PageGuide'
@@ -72,38 +72,13 @@ const ReminderEditorSheet = lazy(() =>
 
 const EMPTY_DAYS: HeatmapDay[] = []
 
-function getTomorrowMidnightMs(ref: Date = new Date()): number {
-  const next = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() + 1, 0, 0, 0, 0)
-  return next.getTime()
-}
-
-function formatTodayReminderTime(remindAt: number | null, nowMs: number): { label: string; overdue: boolean } {
-  if (!remindAt) return { label: '待办', overdue: false }
-  const d = new Date(remindAt)
-  const hh = String(d.getHours()).padStart(2, '0')
-  const mm = String(d.getMinutes()).padStart(2, '0')
-  const overdue = remindAt <= nowMs
-  const now = new Date(nowMs)
-  const sameDay =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate()
-  if (sameDay) {
-    return { label: overdue ? `已逾期 ${hh}:${mm}` : `${hh}:${mm}`, overdue }
-  }
-  const md = `${d.getMonth() + 1}/${d.getDate()}`
-  return { label: overdue ? `已逾期 ${md} ${hh}:${mm}` : `${md} ${hh}:${mm}`, overdue }
-}
-
 interface HomeData {
   daily: DailySummary | null
-  todayReminders: ReminderItem[]
   reminders: ReminderItem[]
   tasks: NoteTaskItem[]
   insights: VaultInsights | null
   recent: NoteSummary[]
   pinned: NoteSummary[]
-  overviewLoaded: boolean
 }
 
 interface HomeDashboardProps {
@@ -283,20 +258,6 @@ export const HomeDashboard = memo(function HomeDashboard({
   const [now, setNow] = useState(() => new Date())
   const [data, setData] = useState<HomeData | null>(null)
   const [notesTab, setNotesTab] = usePref('homeNotesTab')
-  const [overviewOpen, setOverviewOpen] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('mv:home:overviewOpen') === '1'
-    } catch {
-      return false
-    }
-  })
-  useEffect(() => {
-    try {
-      localStorage.setItem('mv:home:overviewOpen', overviewOpen ? '1' : '0')
-    } catch {
-      // ignore
-    }
-  }, [overviewOpen])
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [createMenuOpen, setCreateMenuOpen] = useState(false)
@@ -334,12 +295,10 @@ export const HomeDashboard = memo(function HomeDashboard({
   const lastReloadAtRef = useRef(0)
   const scheduledReloadRef = useRef<number | undefined>(undefined)
   const hasLoadedBaseRef = useRef(false)
-  const dataRef = useRef<HomeData | null>(null)
-  dataRef.current = data
   const dirtyWhileInactiveRef = useRef(false)
   const topBarRef = useRef<HTMLDivElement | null>(null)
 
-  const reload = useCallback(async (overviewOnly = false) => {
+  const reload = useCallback(async () => {
     if (scheduledReloadRef.current !== undefined) {
       window.clearTimeout(scheduledReloadRef.current)
       scheduledReloadRef.current = undefined
@@ -349,57 +308,28 @@ export const HomeDashboard = memo(function HomeDashboard({
     setLoading(true)
     setFailed(false)
     try {
-      let recent = dataRef.current?.recent ?? []
-      let pinned = dataRef.current?.pinned ?? []
-      let todayReminders = dataRef.current?.todayReminders ?? []
-      let daily = dataRef.current?.daily ?? null
-      if (!overviewOnly || !dataRef.current) {
-        const tomorrowMidnight = getTomorrowMidnightMs()
-        ;[recent, pinned, todayReminders, daily] = await Promise.all([
-          window.api.listNotes({ sortBy: 'updated_at', sortDir: 'desc', prioritizePinned: false, limit: 4 }),
-          window.api.listNotes({ pinnedOnly: true, limit: 4 }),
-          window.api.listReminders({
-            includeDone: false,
-            dueBefore: tomorrowMidnight,
-            includeUnscheduled: true,
-            excludePaused: true,
-            limit: 5
-          }),
-          window.api.getDailySummary()
-        ])
-        if (request !== sequence.current) return
-        hasLoadedBaseRef.current = true
-        setData((current) => ({
-          recent,
-          pinned,
-          todayReminders,
-          daily,
-          reminders: current?.reminders ?? [],
-          tasks: current?.tasks ?? [],
-          insights: current?.insights ?? null,
-          overviewLoaded: Boolean(current?.overviewLoaded)
-        }))
-      }
-      if (overviewOpen) {
-        const [reminders, tasks, insights] = await Promise.all([
-          window.api.listReminders(),
-          window.api.listNoteTasks({ includeDone: false, limit: 13 }),
-          window.api.getVaultInsights(112)
-        ])
-        if (request !== sequence.current) return
-        setData({ daily, todayReminders, reminders, tasks, insights, recent, pinned, overviewLoaded: true })
-      }
+      const [recent, pinned, daily, reminders, tasks, insights] = await Promise.all([
+        window.api.listNotes({ sortBy: 'updated_at', sortDir: 'desc', prioritizePinned: false, limit: 4 }),
+        window.api.listNotes({ pinnedOnly: true, limit: 4 }),
+        window.api.getDailySummary(),
+        window.api.listReminders(),
+        window.api.listNoteTasks({ includeDone: false, limit: 13 }),
+        window.api.getVaultInsights(112)
+      ])
+      if (request !== sequence.current) return
+      hasLoadedBaseRef.current = true
+      setData({ daily, reminders, tasks, insights, recent, pinned })
     } catch {
       if (request !== sequence.current) return
       setFailed(true)
     } finally {
       if (request === sequence.current) setLoading(false)
     }
-  }, [overviewOpen])
+  }, [])
 
   useEffect(() => {
-    let dirty = !hasLoadedBaseRef.current || dirtyWhileInactiveRef.current || (overviewOpen && !dataRef.current?.overviewLoaded)
-    const schedule = (immediate = false, overviewOnly = false) => {
+    let dirty = !hasLoadedBaseRef.current || dirtyWhileInactiveRef.current
+    const schedule = (immediate = false) => {
       if (!active || document.hidden) {
         dirty = true
         dirtyWhileInactiveRef.current = true
@@ -410,7 +340,7 @@ export const HomeDashboard = memo(function HomeDashboard({
       if (immediate) {
         dirty = false
         dirtyWhileInactiveRef.current = false
-        void reload(overviewOnly)
+        void reload()
         return
       }
       const delay = Math.max(180, 800 - (Date.now() - lastReloadAtRef.current))
@@ -422,10 +352,10 @@ export const HomeDashboard = memo(function HomeDashboard({
         }
         dirty = false
         dirtyWhileInactiveRef.current = false
-        void reload(false)
+        void reload()
       }, delay)
     }
-    const onChanged = () => schedule(false, false)
+    const onChanged = () => schedule(false)
     const stopReminders = window.api.onRemindersChanged(onChanged)
     const stopVault = window.api.onVaultReloaded(onChanged)
     window.addEventListener('mv:notes-changed', onChanged)
@@ -437,14 +367,9 @@ export const HomeDashboard = memo(function HomeDashboard({
       setNow(current)
       if (current.toDateString() !== day) {
         day = current.toDateString()
-        schedule(false, false)
+        schedule(false)
       }
-      if (overviewOpen) {
-        clock = window.setTimeout(tick, 30_000)
-      } else {
-        const nextMinute = 60_000 - (current.getSeconds() * 1000 + current.getMilliseconds())
-        clock = window.setTimeout(tick, Math.max(5_000, nextMinute))
-      }
+      clock = window.setTimeout(tick, 30_000)
     }
     const syncVisibility = () => {
       window.clearTimeout(clock)
@@ -459,8 +384,7 @@ export const HomeDashboard = memo(function HomeDashboard({
       }
       tick()
       if (dirty) {
-        const onlyOverview = hasLoadedBaseRef.current && !dirtyWhileInactiveRef.current && overviewOpen && !dataRef.current?.overviewLoaded
-        schedule(true, onlyOverview)
+        schedule(true)
       }
     }
     syncVisibility()
@@ -477,7 +401,7 @@ export const HomeDashboard = memo(function HomeDashboard({
         scheduledReloadRef.current = undefined
       }
     }
-  }, [active, reload, vaultPath, overviewOpen])
+  }, [active, reload, vaultPath])
 
   const handleError = (operation: string, error: unknown) =>
     toast({ kind: 'error', message: `${operation}失败：${error instanceof Error ? error.message : String(error)}，请重试` })
@@ -656,19 +580,15 @@ export const HomeDashboard = memo(function HomeDashboard({
     }
   }, [])
 
-  const todayRemindersList = data?.todayReminders ?? []
-  const allVisibleHomeReminders = useMemo(() => {
-    const map = new Map<string, ReminderItem>()
-    for (const r of todayRemindersList) map.set(r.id, r)
-    if (overviewOpen && data?.reminders) {
-      for (const r of data.reminders.slice(0, 5)) map.set(r.id, r)
-    }
-    return [...map.values()]
-  }, [data?.reminders, overviewOpen, todayRemindersList])
+  const reminders = useMemo(
+    () => (data?.reminders ?? []).filter((item) => !item.isDone).sort((a, b) => (a.remindAt ?? Infinity) - (b.remindAt ?? Infinity)),
+    [data?.reminders]
+  )
+  const visibleReminders = useMemo(() => reminders.slice(0, 5), [reminders])
 
   useEffect(() => {
     if (!reminderSelectMode) return
-    const valid = new Set(allVisibleHomeReminders.map((r) => r.id))
+    const valid = new Set(visibleReminders.map((r) => r.id))
     setSelectedReminderIds((prev) => {
       let changed = false
       const next = new Set<string>()
@@ -678,7 +598,7 @@ export const HomeDashboard = memo(function HomeDashboard({
       }
       return changed ? next : prev
     })
-  }, [allVisibleHomeReminders, reminderSelectMode])
+  }, [reminderSelectMode, visibleReminders])
 
   useEffect(() => {
     if (!reminderSelectMode || !active) return
@@ -792,24 +712,6 @@ export const HomeDashboard = memo(function HomeDashboard({
     }
   }
 
-  const todayReminders = useMemo(() => {
-    const nowMs = now.getTime()
-    return [...(data?.todayReminders ?? [])]
-      .filter((item) => !item.isDone)
-      .sort((a, b) => {
-        const aOver = a.remindAt !== null && a.remindAt <= nowMs ? 0 : a.remindAt !== null ? 1 : 2
-        const bOver = b.remindAt !== null && b.remindAt <= nowMs ? 0 : b.remindAt !== null ? 1 : 2
-        if (aOver !== bOver) return aOver - bOver
-        if (a.remindAt !== null && b.remindAt !== null) return a.remindAt - b.remindAt
-        return b.createdAt - a.createdAt
-      })
-      .slice(0, 5)
-  }, [data?.todayReminders, now])
-
-  const reminders = useMemo(
-    () => (data?.reminders ?? []).filter((item) => !item.isDone).sort((a, b) => (a.remindAt ?? Infinity) - (b.remindAt ?? Infinity)),
-    [data?.reminders]
-  )
   const tasks = useMemo(
     () => (data?.tasks ?? []).filter((item) => !item.checked).sort((a, b) => b.updatedAt - a.updatedAt),
     [data?.tasks]
@@ -960,7 +862,127 @@ export const HomeDashboard = memo(function HomeDashboard({
             </div>
           )}
 
-          {/* 3. Primary Three-Column Split: Recent Notes | Today's Memos | Today Reminders */}
+          {/* 3. Writing Stats + Focus paired beside Vault Folders & Tags */}
+          <div className="mv-home-overview-bottom">
+            <section className="mv-home-bento-card mv-home-stats-card" aria-label="写作统计与专注">
+              <div className="mv-home-card-head">
+                <h2 className="mv-home-panel-title">
+                  <Activity size={15} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
+                  <span>写作统计与专注</span>
+                </h2>
+                <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onInsights}>
+                  详细统计 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                </Button>
+              </div>
+
+              <div className="mv-home-stats-body">
+                <div className="mv-home-stats-left">
+                  {!data && loading ? (
+                    skeletonRows
+                  ) : (
+                    <dl className="mv-home-metrics">
+                      <div className="mv-home-metric-tile">
+                        <dt>本周字数</dt>
+                        <dd title={insights?.wordsThisWeek.toLocaleString() ?? '0'}>
+                          {insights?.wordsThisWeek.toLocaleString() ?? '0'}
+                        </dd>
+                      </div>
+                      <div className="mv-home-metric-tile">
+                        <dt>本周笔记</dt>
+                        <dd>{insights?.notesThisWeek ?? 0}<small>篇</small></dd>
+                      </div>
+                      <div className="mv-home-metric-tile">
+                        <dt>连续写作</dt>
+                        <dd>{insights?.currentStreak ?? 0}<small>天</small></dd>
+                      </div>
+                    </dl>
+                  )}
+                  <HomeFocusCard embedded />
+                </div>
+
+                {data && (
+                  <button
+                    type="button"
+                    data-composite-row
+                    className="mv-home-heatmap-wrap mv-keyboard-focus"
+                    onClick={onInsights}
+                  >
+                    <Heatmap days={insights?.heatmap ?? EMPTY_DAYS} />
+                  </button>
+                )}
+              </div>
+            </section>
+
+            {(rootFolders.length > 0 || popularTags.length > 0) && (
+              <section className="mv-home-bento-card mv-home-index-card" aria-label="知识库导航">
+                {rootFolders.length > 0 && (
+                  <div className="mv-home-index-group">
+                    <div className="mv-home-index-head">
+                      <span className="mv-home-index-title">
+                        <FolderOpen size={13} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
+                        文件夹
+                      </span>
+                      <Button variant="link" size="xs" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={() => onNavigate({ type: 'tree' })}>
+                        目录 <ArrowRight size={12} strokeWidth={1.75} aria-hidden="true" />
+                      </Button>
+                    </div>
+                    <div className="mv-home-index-pills">
+                      {rootFolders.map((folder) => (
+                        <button
+                          key={folder.id}
+                          type="button"
+                          data-composite-row
+                          className="mv-home-index-chip mv-keyboard-focus"
+                          aria-label={`打开文件夹 ${folder.name}`}
+                          onClick={() => onNavigate({ type: 'folder', folderId: folder.id })}
+                        >
+                          <FolderOpen size={12} strokeWidth={1.75} className="shrink-0 text-secondary" aria-hidden="true" />
+                          <span className="truncate">{folder.name}</span>
+                          <span className="shrink-0 text-caption tabular-nums text-tertiary">{folder.noteCount ?? 0}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {popularTags.length > 0 && (
+                  <div className="mv-home-index-group">
+                    <div className="mv-home-index-head">
+                      <span className="mv-home-index-title">
+                        <Tags size={13} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
+                        常用标签
+                      </span>
+                      <Button variant="link" size="xs" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onManageTags}>
+                        管理 <ArrowRight size={12} strokeWidth={1.75} aria-hidden="true" />
+                      </Button>
+                    </div>
+                    <div className="mv-home-index-pills">
+                      {popularTags.map((tag) => (
+                        <button
+                          key={tag.id}
+                          type="button"
+                          data-composite-row
+                          className="mv-home-index-chip is-tag mv-keyboard-focus"
+                          aria-label={`筛选标签 ${tag.name}`}
+                          onClick={() => onNavigate({ type: 'tag', tagId: tag.id })}
+                        >
+                          <span
+                            className="mv-tag-dot"
+                            style={{ ['--tag-color' as string]: resolveTagColor(tag) }}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{tag.name}</span>
+                          <span className="shrink-0 text-caption tabular-nums text-tertiary">{tag.noteCount}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+
+          {/* 4. Three-Column Split: Recent Notes | Today's Memos | Today Reminders */}
           <div className="mv-home-lower-split">
             <section className="mv-home-column" aria-label="最近编辑">
               <div className="mv-home-section-head">
@@ -1066,7 +1088,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                 skeletonRows
               ) : data?.daily?.memos.length ? (
                 <div className="mv-home-memo-list">
-                  {data.daily.memos.slice(0, overviewOpen ? 4 : 3).map((entry, index) => (
+                  {data.daily.memos.slice(0, 4).map((entry, index) => (
                     <div key={index} className="mv-home-memo-item">
                       <span className="mv-home-memo-time">{entry.time}</span>
                       <span className="min-w-0 line-clamp-2 break-words text-body text-primary leading-snug">
@@ -1086,7 +1108,7 @@ export const HomeDashboard = memo(function HomeDashboard({
               <div className="mv-home-section-head">
                 <div className="flex items-center gap-2 min-w-0">
                   <h2 className="mv-home-section-title">待办与提醒</h2>
-                  {overviewOpen && data?.overviewLoaded && (
+                  {data && (
                     <span className="mv-home-section-count">{reminders.length}</span>
                   )}
                 </div>
@@ -1102,22 +1124,16 @@ export const HomeDashboard = memo(function HomeDashboard({
                 </Button>
               </div>
 
-              {overviewOpen && (
-                <QuickReminderForm
-                  nowMs={now.getTime()}
-                  busy={reminderSaving}
-                  draftRef={reminderDraftRef}
-                  resetTick={reminderResetTick}
-                  onSubmit={handleAddQuickReminder}
-                />
-              )}
+              <QuickReminderForm
+                nowMs={now.getTime()}
+                busy={reminderSaving}
+                draftRef={reminderDraftRef}
+                resetTick={reminderResetTick}
+                onSubmit={handleAddQuickReminder}
+              />
 
               {(() => {
-                const visibleReminders = overviewOpen
-                  ? reminders.slice(0, 5)
-                  : todayReminders.slice(0, 3)
                 if (!data && loading) return skeletonRows
-                if (overviewOpen && !data?.overviewLoaded) return skeletonRows
                 if (visibleReminders.length === 0) {
                   return (
                     <div className="mv-home-inline-empty">
@@ -1128,14 +1144,10 @@ export const HomeDashboard = memo(function HomeDashboard({
                 return (
                   <div className="mv-home-flat-list">
                     {visibleReminders.map((item) => {
-                      const { label, overdue } = overviewOpen
-                        ? {
-                            label: item.remindAt
-                              ? formatFriendlyRemindTime(item.remindAt, now.getTime())
-                              : '仅待办',
-                            overdue: Boolean(item.remindAt && item.remindAt <= now.getTime())
-                          }
-                        : formatTodayReminderTime(item.remindAt, now.getTime())
+                      const label = item.remindAt
+                        ? formatFriendlyRemindTime(item.remindAt, now.getTime())
+                        : '仅待办'
+                      const overdue = Boolean(item.remindAt && item.remindAt <= now.getTime())
                       const isSelected = reminderSelectMode && selectedReminderIds.has(item.id)
                       return (
                         <div
@@ -1198,16 +1210,14 @@ export const HomeDashboard = memo(function HomeDashboard({
                                   {label}
                                 </span>
                               </button>
-                              {overviewOpen && (
-                                <Button
-                                  size="xs"
-                                  variant="plain"
-                                  className="shrink-0"
-                                  onClick={(event) => setSnooze({ reminder: item, anchor: event.currentTarget })}
-                                >
-                                  稍后 <ChevronDown size={12} strokeWidth={1.75} aria-hidden="true" />
-                                </Button>
-                              )}
+                              <Button
+                                size="xs"
+                                variant="plain"
+                                className="shrink-0"
+                                onClick={(event) => setSnooze({ reminder: item, anchor: event.currentTarget })}
+                              >
+                                稍后 <ChevronDown size={12} strokeWidth={1.75} aria-hidden="true" />
+                              </Button>
                               <IconButton
                                 size="xs"
                                 danger
@@ -1238,19 +1248,16 @@ export const HomeDashboard = memo(function HomeDashboard({
                         variant="plain"
                         size="xs"
                         onClick={() => {
-                          const pool = overviewOpen ? reminders.slice(0, 5) : todayReminders.slice(0, 3)
                           const allSelected =
-                            pool.length > 0 &&
-                            pool.every((r) => selectedReminderIds.has(r.id))
+                            visibleReminders.length > 0 &&
+                            visibleReminders.every((r) => selectedReminderIds.has(r.id))
                           setSelectedReminderIds(
-                            allSelected ? new Set() : new Set(pool.map((r) => r.id))
+                            allSelected ? new Set() : new Set(visibleReminders.map((r) => r.id))
                           )
                         }}
                       >
-                        {(overviewOpen ? reminders.slice(0, 5) : todayReminders.slice(0, 3)).length > 0 &&
-                        (overviewOpen ? reminders.slice(0, 5) : todayReminders.slice(0, 3)).every((r) =>
-                          selectedReminderIds.has(r.id)
-                        )
+                        {visibleReminders.length > 0 &&
+                        visibleReminders.every((r) => selectedReminderIds.has(r.id))
                           ? '全不选'
                           : '全选'}
                       </Button>
@@ -1294,7 +1301,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                       <span>桌面小工具</span>
                     </button>
                     <div className="flex items-center gap-1">
-                      {(overviewOpen ? reminders.length : todayReminders.length) >= 2 && (
+                      {reminders.length >= 2 && (
                         <Button variant="plain" size="xs" onClick={() => enterReminderSelectWith()}>
                           多选
                         </Button>
@@ -1309,215 +1316,55 @@ export const HomeDashboard = memo(function HomeDashboard({
             </section>
           </div>
 
-          {/* 4. Subtle Flat Overview Divider Toggle */}
-          <div className="mv-home-footer-bar" role="region" aria-label="今日概览开关">
-            <span className="mv-home-footer-rule" aria-hidden="true" />
-            <Button
-              size="sm"
-              variant={overviewOpen ? 'secondary' : 'plain'}
-              data-guide-target="home-overview"
-              aria-expanded={overviewOpen}
-              aria-controls={overviewOpen ? 'mv-home-overview' : undefined}
-              onClick={() =>
-                setOverviewOpen((value) => {
-                  const next = !value
-                  if (next) {
-                    requestAnimationFrame(() => {
-                      document
-                        .getElementById('mv-home-overview')
-                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                    })
-                  }
-                  return next
-                })
-              }
-            >
-              {overviewOpen ? '收起今日概览' : '展开今日概览'}
-              <ChevronDown
-                size={13}
-                strokeWidth={1.75}
-                className={`transition-transform duration-[var(--mv-dur-fast)] ${overviewOpen ? 'rotate-180' : ''}`}
-                aria-hidden="true"
-              />
-            </Button>
-            <span className="mv-home-footer-rule" aria-hidden="true" />
-          </div>
-
-          {/* 5. On-Demand Overview (Loaded & Rendered ONLY when Expanded; Cross-Note Tasks on Final Full-Width Row) */}
-          {overviewOpen && (
-            <div className="mv-home-studio" id="mv-home-overview">
-              {/* Row 1: Horizontal Writing Stats + Focus paired beside Vault Folders & Tags */}
-              <div className="mv-home-overview-bottom">
-                {/* Writing Stats + Heatmap + Focus */}
-                <section className="mv-home-bento-card mv-home-stats-card" aria-label="写作统计与专注">
-                  <div className="mv-home-card-head">
-                    <h2 className="mv-home-panel-title">
-                      <Activity size={15} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
-                      <span>写作统计与专注</span>
-                    </h2>
-                    <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onInsights}>
-                      详细统计 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
-                    </Button>
-                  </div>
-
-                  <div className="mv-home-stats-body">
-                    <div className="mv-home-stats-left">
-                      {!data?.overviewLoaded ? (
-                        skeletonRows
-                      ) : (
-                        <dl className="mv-home-metrics">
-                          <div className="mv-home-metric-tile">
-                            <dt>本周字数</dt>
-                            <dd title={insights?.wordsThisWeek.toLocaleString() ?? '0'}>
-                              {insights?.wordsThisWeek.toLocaleString() ?? '0'}
-                            </dd>
-                          </div>
-                          <div className="mv-home-metric-tile">
-                            <dt>本周笔记</dt>
-                            <dd>{insights?.notesThisWeek ?? 0}<small>篇</small></dd>
-                          </div>
-                          <div className="mv-home-metric-tile">
-                            <dt>连续写作</dt>
-                            <dd>{insights?.currentStreak ?? 0}<small>天</small></dd>
-                          </div>
-                        </dl>
-                      )}
-                      <HomeFocusCard embedded />
-                    </div>
-
-                    {data?.overviewLoaded && (
-                      <button
-                        type="button"
-                        data-composite-row
-                        className="mv-home-heatmap-wrap mv-keyboard-focus"
-                        onClick={onInsights}
-                      >
-                        <Heatmap days={insights?.heatmap ?? EMPTY_DAYS} />
-                      </button>
-                    )}
-                  </div>
-                </section>
-
-                {(rootFolders.length > 0 || popularTags.length > 0) && (
-                  <section className="mv-home-bento-card mv-home-index-card" aria-label="知识库导航">
-                    {rootFolders.length > 0 && (
-                      <div className="mv-home-index-group">
-                        <div className="mv-home-index-head">
-                          <span className="mv-home-index-title">
-                            <FolderOpen size={13} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
-                            文件夹
-                          </span>
-                          <Button variant="link" size="xs" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={() => onNavigate({ type: 'tree' })}>
-                            目录 <ArrowRight size={12} strokeWidth={1.75} aria-hidden="true" />
-                          </Button>
-                        </div>
-                        <div className="mv-home-index-pills">
-                          {rootFolders.map((folder) => (
-                            <button
-                              key={folder.id}
-                              type="button"
-                              data-composite-row
-                              className="mv-home-index-chip mv-keyboard-focus"
-                              aria-label={`打开文件夹 ${folder.name}`}
-                              onClick={() => onNavigate({ type: 'folder', folderId: folder.id })}
-                            >
-                              <FolderOpen size={12} strokeWidth={1.75} className="shrink-0 text-secondary" aria-hidden="true" />
-                              <span className="truncate">{folder.name}</span>
-                              <span className="shrink-0 text-caption tabular-nums text-tertiary">{folder.noteCount ?? 0}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {popularTags.length > 0 && (
-                      <div className="mv-home-index-group">
-                        <div className="mv-home-index-head">
-                          <span className="mv-home-index-title">
-                            <Tags size={13} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
-                            常用标签
-                          </span>
-                          <Button variant="link" size="xs" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onManageTags}>
-                            管理 <ArrowRight size={12} strokeWidth={1.75} aria-hidden="true" />
-                          </Button>
-                        </div>
-                        <div className="mv-home-index-pills">
-                          {popularTags.map((tag) => (
-                            <button
-                              key={tag.id}
-                              type="button"
-                              data-composite-row
-                              className="mv-home-index-chip is-tag mv-keyboard-focus"
-                              aria-label={`筛选标签 ${tag.name}`}
-                              onClick={() => onNavigate({ type: 'tag', tagId: tag.id })}
-                            >
-                              <span
-                                className="mv-tag-dot"
-                                style={{ ['--tag-color' as string]: resolveTagColor(tag) }}
-                                aria-hidden="true"
-                              />
-                              <span className="truncate">{tag.name}</span>
-                              <span className="shrink-0 text-caption tabular-nums text-tertiary">{tag.noteCount}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </section>
+          {/* 5. Final Full-Width Row: Cross-Note Tasks */}
+          <section className="mv-home-bento-card mv-home-tasks-card" aria-label="笔记待办">
+            <div className="mv-home-card-head">
+              <h2 className="mv-home-panel-title">
+                <ListTodo size={15} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
+                <span>笔记待办</span>
+                {data && (
+                  <span className="mv-home-section-count">{tasks.length > 12 ? '12+' : tasks.length}</span>
                 )}
-              </div>
-
-              {/* Final Full-Width Row: Cross-Note Tasks */}
-              <section className="mv-home-bento-card mv-home-tasks-card" aria-label="笔记待办">
-                <div className="mv-home-card-head">
-                  <h2 className="mv-home-panel-title">
-                    <ListTodo size={15} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
-                    <span>笔记待办</span>
-                    {data?.overviewLoaded && (
-                      <span className="mv-home-section-count">{tasks.length > 12 ? '12+' : tasks.length}</span>
-                    )}
-                  </h2>
-                  <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onTasks}>
-                    全部待办 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
-                  </Button>
-                </div>
-
-                {!data?.overviewLoaded ? (
-                  skeletonRows
-                ) : tasks.length > 0 ? (
-                  (() => {
-                    const visibleTasks = tasks.slice(0, 6)
-                    return (
-                      <div className="mv-home-task-grid" data-single={visibleTasks.length === 1 ? 'true' : undefined}>
-                        {visibleTasks.map((task) => (
-                          <div key={taskKey(task)} className="mv-home-task-row">
-                            <Checkbox
-                              aria-label={`完成待办 ${task.text}`}
-                              checked={false}
-                              disabled={pendingTasks.has(taskKey(task))}
-                              onChange={() => void completeTask(task)}
-                            />
-                            <span className="min-w-0 flex-1 truncate text-body text-primary">{task.text}</span>
-                            <Button
-                              variant="plain"
-                              size="xs"
-                              className="max-w-[42%] min-w-0 shrink-0 bg-subtle/70 text-secondary"
-                              title={task.noteTitle}
-                              onClick={() => onOpenNote(task.noteId)}
-                            >
-                              <span className="truncate">{task.noteTitle}</span>
-                            </Button>
-                          </div>
-                        ))}
-                      </div>
-                    )
-                  })()
-                ) : (
-                  <p className="mv-home-empty">笔记待办已全部完成</p>
-                )}
-              </section>
+              </h2>
+              <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onTasks}>
+                全部待办 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
+              </Button>
             </div>
-          )}
+
+            {!data && loading ? (
+              skeletonRows
+            ) : tasks.length > 0 ? (
+              (() => {
+                const visibleTasks = tasks.slice(0, 6)
+                return (
+                  <div className="mv-home-task-grid" data-single={visibleTasks.length === 1 ? 'true' : undefined}>
+                    {visibleTasks.map((task) => (
+                      <div key={taskKey(task)} className="mv-home-task-row">
+                        <Checkbox
+                          aria-label={`完成待办 ${task.text}`}
+                          checked={false}
+                          disabled={pendingTasks.has(taskKey(task))}
+                          onChange={() => void completeTask(task)}
+                        />
+                        <span className="min-w-0 flex-1 truncate text-body text-primary">{task.text}</span>
+                        <Button
+                          variant="plain"
+                          size="xs"
+                          className="max-w-[42%] min-w-0 shrink-0 bg-subtle/70 text-secondary"
+                          title={task.noteTitle}
+                          onClick={() => onOpenNote(task.noteId)}
+                        >
+                          <span className="truncate">{task.noteTitle}</span>
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )
+              })()
+            ) : (
+              <p className="mv-home-empty">笔记待办已全部完成</p>
+            )}
+          </section>
         </div>
       </div>
 

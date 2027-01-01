@@ -136,12 +136,12 @@
   border-left: 1px solid color-mix(in srgb, var(--mv-text-on-ink) 22%, transparent);
 }
 
-/* ==================== 3. Primary Three-Column Split (Recent | Memos | Reminders) ==================== */
+/* ==================== 4. Primary Three-Column Split (Recent | Memos | Reminders) ==================== */
 .mv-home-lower-split {
   display: grid;
   grid-template-columns: var(--mv-home-triple-cols);
   gap: var(--mv-home-card-gap);
-  margin-top: 18px;
+  margin-top: var(--mv-home-card-gap);
   align-items: stretch;
 }
 
@@ -349,35 +349,17 @@
   background: var(--mv-bg-subtle);
 }
 
-/* ==================== 4. Subtle Flat Overview Divider Toggle ==================== */
-.mv-home-footer-bar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  margin-top: 14px;
-  padding: 2px 0;
-}
-
-.mv-home-footer-rule {
-  flex: 1 1 0;
-  height: 1px;
-  background: var(--mv-hairline);
-}
-
-/* ==================== 5. Overview Grid (Stats + Index, then Full-Width Tasks) ==================== */
-.mv-home-studio {
-  display: flex;
-  flex-direction: column;
-  gap: var(--mv-home-card-gap);
-  margin-top: 14px;
-}
-
+/* ==================== 3. Stats + Index Row & 5. Full-Width Tasks Row ==================== */
 .mv-home-overview-bottom {
   display: grid;
   grid-template-columns: var(--mv-home-split-cols);
   align-items: stretch;
   gap: var(--mv-home-card-gap);
+  margin-top: 18px;
+}
+
+.mv-home-tasks-card {
+  margin-top: var(--mv-home-card-gap);
 }
 
 .mv-home-task-grid {
