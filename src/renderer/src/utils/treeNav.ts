@@ -114,6 +114,65 @@ export function resolveTreeKeyAction(
   return { type: 'none' }
 }
 
+export type DropPosition = 'before' | 'after'
+export type FolderDropPosition = 'before' | 'inside' | 'after'
+
+export function resolveDropPosition(
+  offsetY: number,
+  height: number,
+  allowInside: boolean
+): FolderDropPosition {
+  if (height <= 0) return allowInside ? 'inside' : 'after'
+  if (!allowInside) return offsetY < height * 0.5 ? 'before' : 'after'
+  const ratio = offsetY / height
+  if (ratio < 0.25) return 'before'
+  if (ratio > 0.75) return 'after'
+  return 'inside'
+}
+
+export function computeReorderedSiblingIds(
+  siblings: ReadonlyArray<{ id: string }>,
+  draggedIds: readonly string[],
+  targetId: string,
+  position: DropPosition
+): string[] | null {
+  if (!siblings.some((item) => item.id === targetId)) return null
+  const uniqueDragged: string[] = []
+  const draggedSet = new Set<string>()
+  for (const id of draggedIds) {
+    if (!id || id === targetId || draggedSet.has(id)) continue
+    draggedSet.add(id)
+    uniqueDragged.push(id)
+  }
+  if (uniqueDragged.length === 0) return null
+
+  // Preserve relative order of dragged siblings when already present in this list;
+  // append cross-parent dragged IDs in caller order.
+  const orderedDragged = [
+    ...siblings.filter((item) => draggedSet.has(item.id)).map((item) => item.id),
+    ...uniqueDragged.filter((id) => !siblings.some((item) => item.id === id))
+  ]
+
+  const remaining = siblings.map((item) => item.id).filter((id) => !draggedSet.has(id))
+  const targetIdx = remaining.indexOf(targetId)
+  if (targetIdx < 0) return null
+
+  const insertIdx = position === 'before' ? targetIdx : targetIdx + 1
+  const nextIds = [
+    ...remaining.slice(0, insertIdx),
+    ...orderedDragged,
+    ...remaining.slice(insertIdx)
+  ]
+
+  if (
+    nextIds.length === siblings.length &&
+    nextIds.every((id, index) => id === siblings[index].id)
+  ) {
+    return null
+  }
+  return nextIds
+}
+
 export function getSiblingMoveBounds(
   siblings: ReadonlyArray<{ id: string }>,
   targetId: string

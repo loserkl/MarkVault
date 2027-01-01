@@ -23,7 +23,7 @@
   contain: layout style paint;
 }
 
-.mv-home-scroll[data-scrolling='true'] :is(.mv-home-list-row, .mv-home-reminder-row, .mv-home-plugin-card, .mv-home-bento-card, .mv-home-metric-tile, .mv-home-heatmap-wrap, .mv-home-index-chip, .mv-home-capture) {
+.mv-home-scroll[data-scrolling='true'] :is(.mv-home-column, .mv-home-list-row, .mv-home-reminder-row, .mv-home-task-row, .mv-home-plugin-card, .mv-home-bento-card, .mv-home-metric-tile, .mv-home-heatmap-wrap, .mv-home-index-chip, .mv-home-capture, .mv-home-memo-item) {
   transition: none;
 }
 
@@ -31,6 +31,7 @@
   --mv-home-gap: 18px;
   --mv-home-card-gap: 16px;
   --mv-home-split-cols: minmax(0, 60fr) minmax(0, 40fr);
+  --mv-home-triple-cols: repeat(3, minmax(0, 1fr));
   container: home-content / inline-size;
   zoom: var(--mv-home-zoom, 1);
   width: 100%;
@@ -135,10 +136,10 @@
   border-left: 1px solid color-mix(in srgb, var(--mv-text-on-ink) 22%, transparent);
 }
 
-/* ==================== 3. Lower Two-Column Split (60% Recent | 40% Reminders) ==================== */
+/* ==================== 3. Primary Three-Column Split (Recent | Memos | Reminders) ==================== */
 .mv-home-lower-split {
   display: grid;
-  grid-template-columns: var(--mv-home-split-cols);
+  grid-template-columns: var(--mv-home-triple-cols);
   gap: var(--mv-home-card-gap);
   margin-top: 18px;
   align-items: stretch;
@@ -153,6 +154,15 @@
   border: 1px solid var(--mv-separator);
   background: var(--mv-bg-elevated);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
+  transition: border-color var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.mv-home-column:hover {
+  border-color: var(--mv-separator-strong);
+}
+
+.mv-home-column .mv-home-capture {
+  margin-top: 4px;
 }
 
 .mv-home-section-head {
@@ -355,7 +365,7 @@
   background: var(--mv-hairline);
 }
 
-/* ==================== 5. Compact 2-Row Aligned Overview Grid ==================== */
+/* ==================== 5. Overview Grid (Stats + Index, then Full-Width Tasks) ==================== */
 .mv-home-studio {
   display: flex;
   flex-direction: column;
@@ -363,18 +373,40 @@
   margin-top: 14px;
 }
 
-.mv-home-overview-top {
+.mv-home-overview-bottom {
   display: grid;
   grid-template-columns: var(--mv-home-split-cols);
   align-items: stretch;
   gap: var(--mv-home-card-gap);
 }
 
-.mv-home-overview-bottom {
+.mv-home-task-grid {
   display: grid;
-  grid-template-columns: var(--mv-home-split-cols);
-  align-items: stretch;
-  gap: var(--mv-home-card-gap);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 20px;
+  row-gap: 2px;
+}
+
+.mv-home-task-grid[data-single='true'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.mv-home-task-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 4px 8px;
+  margin-inline: -8px;
+  border-radius: var(--mv-radius-md);
+  border-bottom: 1px solid var(--mv-hairline);
+  transition: background-color var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.mv-home-task-row:hover {
+  background: var(--mv-bg-subtle);
+  border-bottom-color: transparent;
 }
 
 .mv-home-overview-bottom:not(:has(.mv-home-index-card)) {
@@ -504,6 +536,11 @@
   border-radius: var(--mv-radius-md);
   border: 1px solid var(--mv-hairline);
   background: var(--mv-bg-chrome);
+  transition: border-color var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.mv-home-memo-item:hover {
+  border-color: var(--mv-separator);
 }
 
 .mv-home-memo-time {
@@ -708,17 +745,36 @@
 }
 
 /* ==================== Container Query Responsiveness ==================== */
+@container home-content (max-width: 1020px) {
+  .mv-home-lower-split {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mv-home-lower-split > :last-child {
+    grid-column: 1 / -1;
+  }
+}
+
 @container home-content (max-width: 960px) {
-  .mv-home-overview-top,
   .mv-home-overview-bottom {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
-@container home-content (max-width: 720px) {
+@container home-content (max-width: 820px) {
+  .mv-home-task-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container home-content (max-width: 680px) {
   .mv-home-lower-split {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
+  }
+
+  .mv-home-lower-split > :last-child {
+    grid-column: auto;
   }
 }
 
@@ -730,15 +786,18 @@
   }
 }
 
-:root[data-theme='monochrome'] :is(.mv-home-list-row, .mv-home-reminder-trigger, .mv-home-search-pill, .mv-home-widget-link) {
+:root[data-theme='monochrome'] :is(.mv-home-list-row, .mv-home-reminder-trigger, .mv-home-task-row, .mv-home-search-pill, .mv-home-widget-link) {
   transition: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .mv-home-topbar,
+  .mv-home-column,
   .mv-home-search-pill,
   .mv-home-list-row,
   .mv-home-reminder-trigger,
+  .mv-home-task-row,
+  .mv-home-memo-item,
   .mv-home-widget-link,
   .mv-home-focus-fill {
     transition: none;

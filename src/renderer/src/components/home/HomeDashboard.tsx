@@ -1,6 +1,6 @@
 import { FeatureBoundary } from '../../ui/FeatureBoundary'
 /**
- * 首页工作台：顶部操作区 → 插件工作台置顶 → 最近编辑与今日提醒分栏 → 辅助操作与按需展开今日概览。
+ * 首页工作台：顶部操作区 → 插件工作台置顶 → 最近编辑 / 今日闪念 / 待办与提醒三栏 → 按需展开今日概览与笔记待办。
  * 作者：Xuesong Tang
  */
 import { isPageGuidePreparing } from '../../ui/PageGuide'
@@ -352,9 +352,10 @@ export const HomeDashboard = memo(function HomeDashboard({
       let recent = dataRef.current?.recent ?? []
       let pinned = dataRef.current?.pinned ?? []
       let todayReminders = dataRef.current?.todayReminders ?? []
+      let daily = dataRef.current?.daily ?? null
       if (!overviewOnly || !dataRef.current) {
         const tomorrowMidnight = getTomorrowMidnightMs()
-        ;[recent, pinned, todayReminders] = await Promise.all([
+        ;[recent, pinned, todayReminders, daily] = await Promise.all([
           window.api.listNotes({ sortBy: 'updated_at', sortDir: 'desc', prioritizePinned: false, limit: 4 }),
           window.api.listNotes({ pinnedOnly: true, limit: 4 }),
           window.api.listReminders({
@@ -363,7 +364,8 @@ export const HomeDashboard = memo(function HomeDashboard({
             includeUnscheduled: true,
             excludePaused: true,
             limit: 5
-          })
+          }),
+          window.api.getDailySummary()
         ])
         if (request !== sequence.current) return
         hasLoadedBaseRef.current = true
@@ -371,7 +373,7 @@ export const HomeDashboard = memo(function HomeDashboard({
           recent,
           pinned,
           todayReminders,
-          daily: current?.daily ?? null,
+          daily,
           reminders: current?.reminders ?? [],
           tasks: current?.tasks ?? [],
           insights: current?.insights ?? null,
@@ -379,8 +381,7 @@ export const HomeDashboard = memo(function HomeDashboard({
         }))
       }
       if (overviewOpen) {
-        const [daily, reminders, tasks, insights] = await Promise.all([
-          window.api.getDailySummary(),
+        const [reminders, tasks, insights] = await Promise.all([
           window.api.listReminders(),
           window.api.listNoteTasks({ includeDone: false, limit: 13 }),
           window.api.getVaultInsights(112)
@@ -959,7 +960,7 @@ export const HomeDashboard = memo(function HomeDashboard({
             </div>
           )}
 
-          {/* 3. Lower Two-Column Split: 58% Recent Notes | 42% Today Reminders */}
+          {/* 3. Primary Three-Column Split: Recent Notes | Today's Memos | Today Reminders */}
           <div className="mv-home-lower-split">
             <section className="mv-home-column" aria-label="最近编辑">
               <div className="mv-home-section-head">
@@ -1042,6 +1043,41 @@ export const HomeDashboard = memo(function HomeDashboard({
                   <Button variant="link" size="sm" className="h-7 px-1.5 -ml-1.5 gap-1" onClick={() => onCreateNote()}>
                     新建一篇
                   </Button>
+                </div>
+              )}
+            </section>
+
+            <section className="mv-home-column" aria-label="今日闪念">
+              <div className="mv-home-section-head">
+                <div className="flex items-center gap-2 min-w-0">
+                  <h2 className="mv-home-section-title">今日闪念</h2>
+                  {data?.daily && data.daily.memos.length > 0 && (
+                    <span className="mv-home-section-count">{data.daily.memos.length}</span>
+                  )}
+                </div>
+                <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onOpenDaily}>
+                  打开日记 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                </Button>
+              </div>
+
+              <QuickMemoForm onSubmit={handleAppendMemo} />
+
+              {!data && loading ? (
+                skeletonRows
+              ) : data?.daily?.memos.length ? (
+                <div className="mv-home-memo-list">
+                  {data.daily.memos.slice(0, overviewOpen ? 4 : 3).map((entry, index) => (
+                    <div key={index} className="mv-home-memo-item">
+                      <span className="mv-home-memo-time">{entry.time}</span>
+                      <span className="min-w-0 line-clamp-2 break-words text-body text-primary leading-snug">
+                        {entry.text}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="mv-home-inline-empty">
+                  <span className="text-footnote text-tertiary">今天还没有闪念</span>
                 </div>
               )}
             </section>
@@ -1307,93 +1343,10 @@ export const HomeDashboard = memo(function HomeDashboard({
             <span className="mv-home-footer-rule" aria-hidden="true" />
           </div>
 
-          {/* 5. On-Demand Overview (Loaded & Rendered ONLY when Expanded; Zero Duplicate Reminders) */}
+          {/* 5. On-Demand Overview (Loaded & Rendered ONLY when Expanded; Cross-Note Tasks on Final Full-Width Row) */}
           {overviewOpen && (
             <div className="mv-home-studio" id="mv-home-overview">
-              {/* Row 1: Two balanced quick-action cards (Cross-Note Tasks | Today's Memos) */}
-              <div className="mv-home-overview-top">
-                {/* Cross-Note Tasks */}
-                <section className="mv-home-bento-card" aria-label="笔记待办">
-                  <div className="mv-home-card-head">
-                    <h2 className="mv-home-panel-title">
-                      <ListTodo size={15} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
-                      <span>笔记待办</span>
-                      {data?.overviewLoaded && (
-                        <span className="mv-home-section-count">{tasks.length > 12 ? '12+' : tasks.length}</span>
-                      )}
-                    </h2>
-                    <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onTasks}>
-                      全部待办 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
-                    </Button>
-                  </div>
-
-                  {!data?.overviewLoaded ? (
-                    skeletonRows
-                  ) : tasks.length > 0 ? (
-                    <div className="divide-y divide-separator/60">
-                      {tasks.slice(0, 4).map((task) => (
-                        <div key={taskKey(task)} className="flex min-h-9 items-center gap-2.5 py-1">
-                          <Checkbox
-                            aria-label={`完成待办 ${task.text}`}
-                            checked={false}
-                            disabled={pendingTasks.has(taskKey(task))}
-                            onChange={() => void completeTask(task)}
-                          />
-                          <span className="min-w-0 flex-1 truncate text-body text-primary">{task.text}</span>
-                          <Button
-                            variant="plain"
-                            size="xs"
-                            className="max-w-[40%] min-w-0 bg-subtle/70 text-secondary"
-                            title={task.noteTitle}
-                            onClick={() => onOpenNote(task.noteId)}
-                          >
-                            <span className="truncate">{task.noteTitle}</span>
-                          </Button>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="mv-home-empty">笔记待办已全部完成</p>
-                  )}
-                </section>
-
-                {/* Today's Memos */}
-                <section className="mv-home-bento-card" aria-label="今日闪念">
-                  <div className="mv-home-card-head">
-                    <h2 className="mv-home-panel-title">
-                      <CalendarDays size={15} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
-                      <span>今日闪念</span>
-                      {data?.daily && data.daily.memos.length > 0 && (
-                        <span className="mv-home-section-count">{data.daily.memos.length}</span>
-                      )}
-                    </h2>
-                    <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onOpenDaily}>
-                      打开日记 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
-                    </Button>
-                  </div>
-
-                  <QuickMemoForm onSubmit={handleAppendMemo} />
-
-                  {!data?.overviewLoaded ? (
-                    skeletonRows
-                  ) : data.daily?.memos.length ? (
-                    <div className="mv-home-memo-list">
-                      {data.daily.memos.slice(0, 3).map((entry, index) => (
-                        <div key={index} className="mv-home-memo-item">
-                          <span className="mv-home-memo-time">{entry.time}</span>
-                          <span className="min-w-0 line-clamp-2 break-words text-body text-primary leading-snug">
-                            {entry.text}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="mv-home-empty">今天还没有闪念</p>
-                  )}
-                </section>
-              </div>
-
-              {/* Row 2: Horizontal Writing Stats + Focus paired beside Vault Folders & Tags */}
+              {/* Row 1: Horizontal Writing Stats + Focus paired beside Vault Folders & Tags */}
               <div className="mv-home-overview-bottom">
                 {/* Writing Stats + Heatmap + Focus */}
                 <section className="mv-home-bento-card mv-home-stats-card" aria-label="写作统计与专注">
@@ -1513,6 +1466,56 @@ export const HomeDashboard = memo(function HomeDashboard({
                   </section>
                 )}
               </div>
+
+              {/* Final Full-Width Row: Cross-Note Tasks */}
+              <section className="mv-home-bento-card mv-home-tasks-card" aria-label="笔记待办">
+                <div className="mv-home-card-head">
+                  <h2 className="mv-home-panel-title">
+                    <ListTodo size={15} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
+                    <span>笔记待办</span>
+                    {data?.overviewLoaded && (
+                      <span className="mv-home-section-count">{tasks.length > 12 ? '12+' : tasks.length}</span>
+                    )}
+                  </h2>
+                  <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onTasks}>
+                    全部待办 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                  </Button>
+                </div>
+
+                {!data?.overviewLoaded ? (
+                  skeletonRows
+                ) : tasks.length > 0 ? (
+                  (() => {
+                    const visibleTasks = tasks.slice(0, 6)
+                    return (
+                      <div className="mv-home-task-grid" data-single={visibleTasks.length === 1 ? 'true' : undefined}>
+                        {visibleTasks.map((task) => (
+                          <div key={taskKey(task)} className="mv-home-task-row">
+                            <Checkbox
+                              aria-label={`完成待办 ${task.text}`}
+                              checked={false}
+                              disabled={pendingTasks.has(taskKey(task))}
+                              onChange={() => void completeTask(task)}
+                            />
+                            <span className="min-w-0 flex-1 truncate text-body text-primary">{task.text}</span>
+                            <Button
+                              variant="plain"
+                              size="xs"
+                              className="max-w-[42%] min-w-0 shrink-0 bg-subtle/70 text-secondary"
+                              title={task.noteTitle}
+                              onClick={() => onOpenNote(task.noteId)}
+                            >
+                              <span className="truncate">{task.noteTitle}</span>
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  })()
+                ) : (
+                  <p className="mv-home-empty">笔记待办已全部完成</p>
+                )}
+              </section>
             </div>
           )}
         </div>
