@@ -1760,12 +1760,14 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         const tableEl = el?.closest('table')
         if (!tableEl) return null
         const rect = tableEl.getBoundingClientRect()
+        const wrapper = tableEl.closest('.tableWrapper')?.getBoundingClientRect() ?? rect
+        const visibleTop = Math.max(rect.top, wrapper.top)
+        const visibleBottom = Math.min(rect.bottom, wrapper.bottom)
         const safeTop = (editorWrapRef.current?.getBoundingClientRect().top ?? 56) + 8
-        if (rect.bottom < safeTop || rect.top > window.innerHeight - 20) return null
+        if (visibleBottom < safeTop || visibleTop > window.innerHeight - 20) return null
         const toolbarH = tableToolbarElRef.current?.offsetHeight || 36
         const toolbarW = tableToolbarElRef.current?.offsetWidth || TABLE_TOOLBAR_MAX_WIDTH
-        const topY = Math.max(safeTop, rect.top - toolbarH - 6)
-        const wrapper = tableEl.closest('.tableWrapper')?.getBoundingClientRect() ?? rect
+        const topY = Math.max(safeTop, visibleTop - toolbarH - 8)
         const visibleLeft = Math.max(rect.left, wrapper.left, 0)
         const visibleRight = Math.min(rect.right, wrapper.right, window.innerWidth)
         if (visibleRight <= visibleLeft) return null

@@ -85,6 +85,32 @@ html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdi
   --mv-bg-elevated: var(--mv-surface-elevated, #ffffff);
 }
 
+/* Keep sticky table headers, list group headers, and code gutters 100% opaque so scrolled content never bleeds through */
+html[data-custom-bg='on'] :is(
+  .mv-rich-prosemirror .tableWrapper thead th,
+  .mv-rich-prosemirror .tableWrapper tbody > tr:first-child > th,
+  .markdown-preview .mv-table-scroll thead th
+) {
+  background: var(--mv-surface-chrome, #f8f9fa);
+}
+
+html.dark[data-custom-bg='on'] :is(
+  .mv-rich-prosemirror .tableWrapper thead th,
+  .mv-rich-prosemirror .tableWrapper tbody > tr:first-child > th,
+  .markdown-preview .mv-table-scroll thead th
+) {
+  background: var(--mv-surface-elevated, #222328);
+}
+
+html[data-custom-bg='on'] .mv-note-group-heading {
+  background: var(--mv-surface-list, #fbfbfc);
+}
+
+html[data-custom-bg='on'] .mv-rich-code-body-clamped .mv-rich-code-gutter {
+  --mv-bg-sidebar: var(--mv-surface-sidebar, #f8f9fa);
+  --mv-bg-list: var(--mv-surface-list, #fbfbfc);
+}
+
 .titlebar-drag {
   -webkit-app-region: drag;
 }
@@ -1057,6 +1083,7 @@ html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdi
   max-width: 100%;
   max-height: min(72vh, 640px);
   margin: 1.25em 0;
+  border-radius: var(--mv-radius-lg);
   overflow-x: auto;
   overflow-y: auto;
   contain: layout style;
@@ -1076,8 +1103,8 @@ html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdi
 
 .markdown-preview th,
 .markdown-preview td {
-  min-width: 72px;
-  padding: 8px 12px;
+  min-width: 52px;
+  padding: 9px 12px;
   text-align: center;
   vertical-align: middle;
   border-bottom: 1px solid var(--mv-separator);
@@ -1651,8 +1678,10 @@ html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdi
 .markdown-preview .mv-table-scroll thead th {
   position: sticky;
   top: 0;
-  z-index: 2;
-  box-shadow: inset 0 -1px 0 var(--mv-separator);
+  z-index: 3;
+  box-shadow:
+    inset 0 -1px 0 var(--mv-separator),
+    0 1px 3px color-mix(in srgb, var(--mv-text-primary) 5%, transparent);
 }
 
 .mv-rich-prosemirror table tr:first-child > :first-child {
@@ -1698,8 +1727,8 @@ html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdi
 
 .mv-rich-prosemirror th,
 .mv-rich-prosemirror td {
-  min-width: 72px;
-  padding: 8px 12px;
+  min-width: 52px;
+  padding: 9px 12px;
   border-right: 1px solid var(--mv-separator);
   border-bottom: 1px solid var(--mv-separator);
   text-align: center;
@@ -1736,7 +1765,20 @@ html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdi
 .mv-rich-prosemirror td,
 .markdown-preview th,
 .markdown-preview td {
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-height: 1.55;
+}
+
+.mv-rich-prosemirror table[data-mv-table-widths] th,
+.mv-rich-prosemirror table[data-mv-table-widths] td {
   overflow-wrap: anywhere;
+}
+
+.mv-rich-prosemirror :is(th, td) code,
+.markdown-preview :is(th, td) code {
+  padding: 0.08em 0.36em;
+  font-size: 0.85em;
 }
 
 /* ==================== Paragraph Focus Mode (Zero-React-Rerender Active Block Dimming) ==================== */
