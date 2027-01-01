@@ -139,6 +139,8 @@ const ALLOWED_ATTRIBUTES: sanitizeHtml.IOptions['allowedAttributes'] = {
   label: ['for'],
   li: ['data-type', 'data-checked'],
   ol: ['start'],
+  pre: ['data-title'],
+  code: ['data-title'],
   span: ['style', 'aria-hidden', 'data-type', 'data-title', 'data-latex', 'data-mv-color', 'data-mv-bg'],
   table: ['style', 'data-mv-table-position'],
   td: ['style', 'align', 'colspan', 'rowspan', 'data-mv-cell-bg'],

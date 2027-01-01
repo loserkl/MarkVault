@@ -3,6 +3,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { Compartment, EditorSelection, EditorState, Prec } from '@codemirror/state'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { getPref, rememberPrefItem, usePref } from '../../utils/prefs'
+import {
+  formatSavedSizeLabel,
+  prepareImageFileForVaultUpload
+} from '../../utils/imagePasteCompress'
 import { stripInlineFormattingFromMarkdown } from '@shared/noteColors'
 import { polishMarkdownTypography } from '@shared/textPolish'
 import { isMarkdownFenceLanguage } from '@shared/markdownFence'
@@ -165,19 +169,6 @@ export function wrapSelection(
   })
   view.focus()
   return true
-}
-
-function readFileAsBase64(file: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      const str = String(reader.result || '')
-      const comma = str.indexOf(',')
-      resolve(comma >= 0 ? str.slice(comma + 1) : str)
-    }
-    reader.onerror = reject
-    reader.readAsDataURL(file)
-  })
 }
 
 export function insertCodeBlockAtCursor(view: EditorView, lang = 'ts'): boolean {
@@ -419,13 +410,19 @@ export function useCodeMirror(params: {
     const imageFiles = files.filter((f) => f.type.startsWith('image/'))
     if (imageFiles.length === 0) return
 
+    const compressEnabled = getPref('compressLargeImages')
     const inserts: string[] = []
+    let totalSavedBytes = 0
     for (const file of imageFiles) {
       try {
-        const b64 = await readFileAsBase64(file)
-        const name = file.name || `paste-${Date.now()}.png`
-        const att = await window.api.saveAttachmentBuffer(b64, name, file.type)
-        inserts.push(`![${name}](${att.relPath})`)
+        const prepared = await prepareImageFileForVaultUpload(file, compressEnabled)
+        const att = await window.api.saveAttachmentBuffer(
+          prepared.base64,
+          prepared.name,
+          prepared.mime
+        )
+        inserts.push(`![${prepared.name}](${att.relPath})`)
+        totalSavedBytes += prepared.savedBytes
       } catch (err) {
         onToastRef.current(
           `保存图片失败：${err instanceof Error ? err.message : String(err)}`,
@@ -441,7 +438,12 @@ export function useCodeMirror(params: {
         changes: { from, to, insert: text },
         selection: { anchor: from + text.length }
       })
-      onToastRef.current(`已插入 ${inserts.length} 张图片`, 'success')
+      onToastRef.current(
+        totalSavedBytes > 0
+          ? `已插入 ${inserts.length} 张图片（已压缩节省 ${formatSavedSizeLabel(totalSavedBytes)}）`
+          : `已插入 ${inserts.length} 张图片`,
+        'success'
+      )
     }
   }
 

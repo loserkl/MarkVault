@@ -2507,9 +2507,40 @@ export default function App() {
         initialText: typeof detail?.text === 'string' ? detail.text : null
       })
     }
+    const onOpenSql = (e: Event) => {
+      const detail = (e as CustomEvent<{ text?: string }>).detail
+      handleOpenPlugin('builtin.sql-escape', {
+        initialText: typeof detail?.text === 'string' ? detail.text : null
+      })
+    }
     window.addEventListener('mv:open-json-tool', onOpenJson)
-    return () => window.removeEventListener('mv:open-json-tool', onOpenJson)
+    window.addEventListener('mv:open-sql-tool', onOpenSql)
+    return () => {
+      window.removeEventListener('mv:open-json-tool', onOpenJson)
+      window.removeEventListener('mv:open-sql-tool', onOpenSql)
+    }
   }, [handleOpenPlugin])
+
+  const handleExtractToNewNote = useCallback(
+    async (params: { folderId: string | null; title: string; contentMd: string }): Promise<Note | null> => {
+      try {
+        const created = await window.api.createNote({
+          folderId: params.folderId,
+          title: params.title,
+          contentMd: params.contentMd
+        })
+        await refreshVaultLists()
+        return created
+      } catch (err) {
+        toast({
+          kind: 'error',
+          message: `拆分新笔记失败：${err instanceof Error ? err.message : String(err)}`
+        })
+        return null
+      }
+    },
+    [refreshVaultLists, toast]
+  )
   const handleToggleWidget = useCallback(() => void window.api.toggleWidget(), [])
   const handleSaveAsTemplate = useCallback(
     async (noteId: string) => {
@@ -4536,6 +4567,7 @@ export default function App() {
           onRelockSession={handleRelockSessionCb}
           onDuplicateNote={handleDuplicateNote}
           onSaveAsTemplate={handleSaveAsTemplate}
+          onExtractToNewNote={handleExtractToNewNote}
           onOpenNoteReminder={handleOpenNoteReminder}
           onDeleteNote={handleDeleteNoteWithUndo}
           onSelectTag={handleSelectTagFromEditor}

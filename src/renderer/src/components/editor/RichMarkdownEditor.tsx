@@ -109,6 +109,10 @@ import {
 } from '../../utils/editorSmartInput'
 import { polishMarkdownTypography } from '@shared/textPolish'
 import {
+  formatSavedSizeLabel,
+  prepareImageFileForVaultUpload
+} from '../../utils/imagePasteCompress'
+import {
   computeHeadingPrefixes,
   stripHeadingNumberPrefix,
   type HeadingNumberingMode
@@ -355,6 +359,7 @@ export interface RichEditorHandle {
   restoreCursorAnchor: (anchor: EditorCursorAnchor) => boolean
   insertMarkdownAtAnchor: (anchor: EditorCursorAnchor, md: string) => boolean
   moveSection: (headingIndex: number, direction: SectionMoveDirection) => number | null
+  replaceSectionWithWikiLink: (headingIndex: number, noteTitle: string) => boolean
   applyHeadingNumbering: (mode: HeadingNumberingMode) => number
   insertOrUpdateToc: (
     mode: 'insert' | 'update'
@@ -390,6 +395,7 @@ interface RichMarkdownEditorProps {
   onOpenPluginCenter?: () => void
   onOpenSnippetPicker?: (anchor: EditorCursorAnchor) => void
   onSaveSelectionAsSnippet?: (payload: SaveSelectionSnippetPayload) => void
+  onExtractSelectionToNote?: (payload: { contentMd: string }) => Promise<{ title: string } | null>
   onCreateReminderFromText?: (text: string) => void
   onFormatBrushModeChange?: (mode: 'off' | 'once' | 'locked') => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
@@ -560,18 +566,6 @@ interface RichSlashItem {
   runAtomic?: (slashRange: { from: number; to: number }) => void
 }
 
-function readFileAsBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      const res = String(reader.result || '')
-      resolve(res.includes(',') ? res.split(',')[1] : res)
-    }
-    reader.onerror = () => reject(reader.error)
-    reader.readAsDataURL(file)
-  })
-}
-
 export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMarkdownEditorProps>(
   (
     {
@@ -602,6 +596,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       onOpenPluginCenter,
       onOpenSnippetPicker,
       onSaveSelectionAsSnippet,
+      onExtractSelectionToNote,
       onCreateReminderFromText,
       onFormatBrushModeChange,
       onToast
@@ -1148,17 +1143,23 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         const imgs = files.filter((f) => f.type.startsWith('image/'))
         if (imgs.length === 0) return
         const startNoteId = loadedNoteIdRef.current
+        const compressEnabled = getPref('compressLargeImages')
         let count = 0
+        let totalSavedBytes = 0
         for (const file of imgs) {
           try {
-            const b64 = await readFileAsBase64(file)
-            const name = file.name || `paste-${Date.now()}.png`
-            const att = await window.api.saveAttachmentBuffer(b64, name, file.type)
+            const prepared = await prepareImageFileForVaultUpload(file, compressEnabled)
+            const att = await window.api.saveAttachmentBuffer(
+              prepared.base64,
+              prepared.name,
+              prepared.mime
+            )
             if (loadedNoteIdRef.current !== startNoteId || !editorRef.current || editorRef.current.isDestroyed) {
               return
             }
-            insertFn(att.relPath, name)
+            insertFn(att.relPath, prepared.name)
             count++
+            totalSavedBytes += prepared.savedBytes
           } catch (err) {
             onToastRef.current(
               `保存图片失败：${err instanceof Error ? err.message : String(err)}`,
@@ -1167,7 +1168,12 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           }
         }
         if (count > 0) {
-          onToastRef.current(`已插入 ${count} 张图片`, 'success')
+          onToastRef.current(
+            totalSavedBytes > 0
+              ? `已插入 ${count} 张图片（已压缩节省 ${formatSavedSizeLabel(totalSavedBytes)}）`
+              : `已插入 ${count} 张图片`,
+            'success'
+          )
         }
       },
       []
@@ -3995,6 +4001,52 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             })
             return result.movedHeadingIndex
           },
+          replaceSectionWithWikiLink: (headingIndex, noteTitle) => {
+            const view = getMountedEditorView(editor)
+            if (!editor || editor.isDestroyed || !editor.isEditable || !view) return false
+            const { doc, schema } = editor.state
+            const wikiLinkType = schema.nodes.wikiLink
+            const paragraphType = schema.nodes.paragraph
+            if (!wikiLinkType || !paragraphType) return false
+
+            let seen = 0
+            let startPos = -1
+            let targetLevel = 0
+            let endPos = doc.content.size
+
+            doc.forEach((child, offset) => {
+              if (child.type.name === 'heading') {
+                const level = Number(child.attrs.level) || 1
+                if (startPos === -1) {
+                  if (seen === headingIndex) {
+                    startPos = offset
+                    targetLevel = level
+                  }
+                  seen += 1
+                } else if (endPos === doc.content.size && level <= targetLevel) {
+                  endPos = offset
+                }
+              }
+            })
+
+            if (startPos === -1) return false
+            const replacement = paragraphType.create(null, wikiLinkType.create({ title: noteTitle }))
+            const tr = editor.state.tr.replaceWith(startPos, endPos, replacement)
+            view.dispatch(tr)
+            flushSerializedMarkdown()
+            const { headings: nextHeadings, positions: nextPositions } = collectLiveDocHeadings(
+              editor.state.doc
+            )
+            lastEmittedHeadingsRef.current = {
+              noteId: loadedNoteIdRef.current,
+              items: nextHeadings
+            }
+            onHeadingsChangeRef.current?.(loadedNoteIdRef.current, nextHeadings)
+            requestAnimationFrame(() => {
+              rebuildHeadingOffsetCacheRef.current(nextPositions)
+            })
+            return true
+          },
           applyHeadingNumbering: (mode) => {
             const view = getMountedEditorView(editor)
             if (!editor || editor.isDestroyed || !editor.isEditable || !view) return 0
@@ -4595,6 +4647,39 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                     if (!selectedText) return
                     setBubblePos(null)
                     onCreateReminderFromText(selectedText)
+                  }
+                : undefined
+            }
+            onExtractToNote={
+              onExtractSelectionToNote && !note.isDeleted && !note.isLocked && note.noteKind !== 'secret'
+                ? () => {
+                    if (!editor || editor.isDestroyed) return
+                    const { from, to, empty } = editor.state.selection
+                    if (empty) return
+                    const selectedMd = serializeProseMirrorSelectionToMarkdown(editor.state.doc, from, to)
+                    if (!selectedMd.trim()) return
+                    const startNoteId = loadedNoteIdRef.current
+                    setBubblePos(null)
+                    void onExtractSelectionToNote({ contentMd: selectedMd }).then((created) => {
+                      if (
+                        !created ||
+                        loadedNoteIdRef.current !== startNoteId ||
+                        editor.isDestroyed ||
+                        !editor.isEditable ||
+                        to > editor.state.doc.content.size
+                      ) {
+                        return
+                      }
+                      editor
+                        .chain()
+                        .focus()
+                        .insertContentAt(
+                          { from, to },
+                          { type: 'wikiLink', attrs: { title: created.title } }
+                        )
+                        .run()
+                      flushSerializedMarkdown()
+                    })
                   }
                 : undefined
             }

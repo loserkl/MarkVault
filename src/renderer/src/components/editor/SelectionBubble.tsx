@@ -10,6 +10,7 @@ import {
   Link as LinkIcon,
   BellPlus,
   BookmarkPlus,
+  FileOutput,
   Paintbrush,
   Puzzle,
   RemoveFormatting,
@@ -51,6 +52,7 @@ interface SelectionBubbleProps {
   onOpenLink?: () => void
   onSaveSnippet?: () => void
   onCreateReminder?: () => void
+  onExtractToNote?: () => void
   onAiAction?: (action: SelectionAiAction) => void
   onPluginAction?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
@@ -107,6 +109,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
   onOpenLink,
   onSaveSnippet,
   onCreateReminder,
+  onExtractToNote,
   onAiAction,
   onPluginAction,
   onOpenPluginCenter,
@@ -359,6 +362,11 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
           {onCreateReminder && (
             <BubbleBtn label="设为提醒（关联当前笔记）" onClick={onCreateReminder}>
               <BellPlus className="w-4 h-4" strokeWidth={1.75} />
+            </BubbleBtn>
+          )}
+          {onExtractToNote && (
+            <BubbleBtn label="提取为新笔记（原处替换为双链）" onClick={onExtractToNote}>
+              <FileOutput className="w-4 h-4" strokeWidth={1.75} />
             </BubbleBtn>
           )}
           {onAiAction && (

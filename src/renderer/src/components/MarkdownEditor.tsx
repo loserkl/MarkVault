@@ -34,6 +34,10 @@ import { resolveTagColor } from '../utils/tagColor'
 import { BootSplashReady } from '../utils/bootSplash'
 import { polishMarkdownTypography } from '@shared/textPolish'
 import type { HeadingNumberingMode } from '@shared/headingNumbering'
+import {
+  deriveExtractedNoteTitle,
+  extractSectionRangeFromMarkdown
+} from '@shared/noteExtract'
 import { sanitizeReminderPrefillTitle } from './editor/taskListActions'
 import { buildFolderHierarchy } from '../utils/folders'
 import { findMatchingHeadingIndex } from '@shared/wikiLinks'
@@ -196,6 +200,11 @@ interface MarkdownEditorProps {
   onRelockSession?: () => void
   onDuplicateNote: (noteId: string) => Promise<void>
   onSaveAsTemplate?: (noteId: string) => Promise<void>
+  onExtractToNewNote?: (params: {
+    folderId: string | null
+    title: string
+    contentMd: string
+  }) => Promise<Note | null>
   onOpenNoteReminder?: (prefillTitle?: string) => void
   onDeleteNote: (noteId: string) => Promise<void>
   onAddTag: (noteId: string, tagName: string) => Promise<void>
@@ -391,6 +400,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   onRelockSession,
   onDuplicateNote,
   onSaveAsTemplate,
+  onExtractToNewNote,
   onOpenNoteReminder,
   onDeleteNote,
   onAddTag,
@@ -2044,6 +2054,73 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     [onOpenNoteReminder]
   )
 
+  const handleExtractSectionToNote = useCallback(
+    async (headingIndex: number, heading: TocHeading) => {
+      const cur = noteLatestRef.current
+      if (
+        !cur ||
+        cur.isDeleted ||
+        cur.isLocked ||
+        cur.noteKind === 'secret' ||
+        viewModeRef.current === 'preview' ||
+        !onExtractToNewNote
+      ) {
+        return
+      }
+      const range = extractSectionRangeFromMarkdown(getLiveMarkdown(), headingIndex)
+      if (!range) {
+        onToastRef.current('未找到对应章节内容', 'info')
+        return
+      }
+      const title = deriveExtractedNoteTitle(
+        range.bodyMd,
+        heading.text || range.title,
+        vaultNoteTitles
+      )
+      const created = await onExtractToNewNote({
+        folderId: cur.folderId ?? null,
+        title,
+        contentMd: range.bodyMd
+      })
+      if (!created || noteLatestRef.current?.id !== cur.id) return
+      const replaced =
+        viewModeRef.current === 'edit'
+          ? (richRef.current?.replaceSectionWithWikiLink(headingIndex, created.title) ?? false)
+          : (splitRef.current?.replaceSectionWithWikiLink(headingIndex, created.title) ?? false)
+      if (replaced) {
+        onToastRef.current(
+          `已提取为新笔记「${created.title}」并替换为双链（支持 ${formatShortcut('Mod+Z')} 撤销）`,
+          'success'
+        )
+      }
+    },
+    [getLiveMarkdown, onExtractToNewNote, vaultNoteTitles]
+  )
+
+  const handleExtractSelectionToNote = useCallback(
+    async (payload: { contentMd: string }): Promise<{ title: string } | null> => {
+      const cur = noteLatestRef.current
+      if (!cur || cur.isDeleted || cur.isLocked || cur.noteKind === 'secret' || !onExtractToNewNote) {
+        return null
+      }
+      const trimmed = payload.contentMd.trim()
+      if (!trimmed) return null
+      const title = deriveExtractedNoteTitle(trimmed, undefined, vaultNoteTitles)
+      const created = await onExtractToNewNote({
+        folderId: cur.folderId ?? null,
+        title,
+        contentMd: trimmed
+      })
+      if (!created) return null
+      onToastRef.current(
+        `已提取为新笔记「${created.title}」并替换为双链（支持 ${formatShortcut('Mod+Z')} 撤销）`,
+        'success'
+      )
+      return { title: created.title }
+    },
+    [onExtractToNewNote, vaultNoteTitles]
+  )
+
   const handleCopySectionContent = useCallback(
     (headingIndex: number) => {
       const cur = noteLatestRef.current
@@ -2234,6 +2311,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             )}
             backlinks={backlinks} onJumpHeading={handleJumpHeading} onMoveSection={handleMoveSection}
             onCopySectionContent={handleCopySectionContent} onCopySectionLink={handleCopySectionLink}
+            onExtractSectionToNote={
+              note && !note.isLocked && note.noteKind !== 'secret' && onExtractToNewNote
+                ? (idx, h) => void handleExtractSectionToNote(idx, h)
+                : undefined
+            }
             onNumberHeadings={handleNumberHeadings}
             onSelectNote={onSelectNote} onOpenWikiLink={onOpenWikiLink} onCopyWikiLink={onCopyWikiLink}
             onChangeFolder={onChangeFolder} onAddTag={onAddTag} onRemoveTag={onRemoveTag} onTogglePin={onTogglePin} onToggleFavorite={onToggleFavorite}
@@ -2920,6 +3002,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onOpenPluginCenter={onOpenPluginCenter}
                   onOpenSnippetPicker={handleOpenRichSnippetPicker}
                   onSaveSelectionAsSnippet={handleSaveSelectionAsSnippet}
+                  onExtractSelectionToNote={onExtractToNewNote ? handleExtractSelectionToNote : undefined}
                   onCreateReminderFromText={onOpenNoteReminder ? handleCreateReminderFromText : undefined}
                   onFormatBrushModeChange={setFormatBrushMode}
                   onToast={onToast}
@@ -2945,6 +3028,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onOpenPluginCenter={onOpenPluginCenter}
                   onOpenSnippetPicker={handleOpenSplitSnippetPicker}
                   onSaveSelectionAsSnippet={handleSaveSelectionAsSnippet}
+                  onExtractSelectionToNote={onExtractToNewNote ? handleExtractSelectionToNote : undefined}
                   onCreateReminderFromText={onOpenNoteReminder ? handleCreateReminderFromText : undefined}
                   onFormatBrushModeChange={setFormatBrushMode}
                   onToast={onToast}

@@ -6,7 +6,7 @@ import hljs from '@shared/hljsCore'
 import { isSafeImageDataUrl, normalizeRelativeVaultAssetPath, sanitizeNoteHtml } from '@shared/noteHtml'
 import { tableLayoutPlugin } from '@shared/tableLayout'
 import { cjkFriendlyEmphasisPlugin } from '@shared/markdownCjk'
-import { unwrapMarkdownFencePlugin } from '@shared/markdownFence'
+import { parseCodeFenceInfo, unwrapMarkdownFencePlugin } from '@shared/markdownFence'
 import {
   createHeadingSlugGenerator,
   extractHeadingsFromMarkdown,
@@ -635,7 +635,7 @@ function getPreviewMarkdownIt(): MarkdownIt {
   md.renderer.rules.fence = (tokens, idx, _options, env: PreviewRenderEnv) => {
     const token = tokens[idx]
     const info = token.info ? token.info.trim() : ''
-    const lang = info.split(/\s+/)[0].toLowerCase()
+    const { lang, title: fenceTitle } = parseCodeFenceInfo(info)
     const code = token.content
     const lineAttr = token.map ? ` data-source-line="${token.map[0]}"` : ''
 
@@ -707,6 +707,9 @@ function getPreviewMarkdownIt(): MarkdownIt {
     }
 
     const displayLang = lang || 'text'
+    const filenameHtml = fenceTitle
+      ? `<span class="code-card-filename">${md.utils.escapeHtml(fenceTitle)}</span>`
+      : ''
     const encodedRaw = !isMegaTruncated && code.length <= MAX_INLINE_COPY_CODE_LEN ? encodeURIComponent(code) : ''
     const cardClass = isMegaTruncated
       ? 'code-card code-card-large code-card-truncated'
@@ -726,7 +729,7 @@ function getPreviewMarkdownIt(): MarkdownIt {
             return `<pre>${env.codePlaceholderPrefix}${slot}__</pre>`
           })()
         : preHtml
-    return `<div class="${cardClass}"${lineAttr}><div class="code-card-header"><span class="code-card-title"><span class="code-lang">${md.utils.escapeHtml(displayLang)}</span>${metaHtml}</span><button type="button" class="code-copy-btn" data-copy-code="${encodedRaw}">复制</button></div>${bodyHtml}${truncNoticeHtml}</div>\n`
+    return `<div class="${cardClass}"${lineAttr}><div class="code-card-header"><span class="code-card-title"><span class="code-lang">${md.utils.escapeHtml(displayLang)}</span>${filenameHtml}${metaHtml}</span><button type="button" class="code-copy-btn" data-copy-code="${encodedRaw}">复制</button></div>${bodyHtml}${truncNoticeHtml}</div>\n`
   }
 
   // Rewrite local vault relative paths assets/... -> vault-asset://vault/assets/... + enable Lightbox

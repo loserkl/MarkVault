@@ -2,7 +2,11 @@ import MarkdownIt from 'markdown-it'
 import type { Node as PMNode, Mark } from '@tiptap/pm/model'
 import { normalizeRelativeVaultAssetPath, sanitizeNoteHtml } from '@shared/noteHtml'
 import { cjkFriendlyEmphasisPlugin } from '@shared/markdownCjk'
-import { isMarkdownFenceLanguage, unwrapMarkdownFencePlugin } from '@shared/markdownFence'
+import {
+  formatCodeFenceInfo,
+  parseCodeFenceInfo,
+  unwrapMarkdownFencePlugin
+} from '@shared/markdownFence'
 import { tableAlignment, tableColumnWidth, tableLayoutPlugin, withTableLayout } from '@shared/tableLayout'
 import { buildColoredSpanOpenTag, normalizeNoteColorValue } from '@shared/noteColors'
 import { AUTO_TOC_END, AUTO_TOC_START } from '../../utils/markdownLight'
@@ -448,19 +452,20 @@ function createEditorMarkdownParser(): MarkdownIt {
   md.renderer.rules.fence = (tokens, idx, _options, env?: { safeCodeBlocks?: string[]; codePlaceholderPrefix?: string }) => {
     const token = tokens[idx]
     const info = token.info ? token.info.trim() : ''
-    const lang = info.split(/\s+/)[0].toLowerCase()
+    const { lang, title } = parseCodeFenceInfo(info)
     const code = token.content.replace(/\n$/, '')
 
     if (lang === 'mermaid') {
       return `<div data-type="mermaid-block" data-code="${escapeHtml(code)}"></div>\n`
     }
     const cls = lang ? ` class="language-${escapeHtml(lang)}"` : ''
-    const html = `<pre><code${cls}>${escapeHtml(code)}</code></pre>\n`
+    const titleAttr = title ? ` data-title="${escapeHtml(title)}"` : ''
+    const html = `<pre${titleAttr}><code${cls}${titleAttr}>${escapeHtml(code)}</code></pre>\n`
     // Bypass htmlparser2 character-by-character sanitization on huge already-escaped code blocks (>32 KB)
     if (code.length > 32_768 && env?.safeCodeBlocks && env.codePlaceholderPrefix) {
       const slot = env.safeCodeBlocks.length
       env.safeCodeBlocks.push(html)
-      return `<pre>${env.codePlaceholderPrefix}${slot}__</pre>\n`
+      return `<pre${titleAttr}>${env.codePlaceholderPrefix}${slot}__</pre>\n`
     }
     return html
   }
@@ -818,7 +823,7 @@ export function serializeTable(table: PMNode): string {
   })
 }
 
-function serializeFencedCode(lang: string, code: string): string {
+function serializeFencedCode(lang: string, code: string, title?: string | null): string {
   let maxBackticks = 2
   if (code.includes('```')) {
     const matches = code.match(/`{3,}/g)
@@ -829,10 +834,8 @@ function serializeFencedCode(lang: string, code: string): string {
     }
   }
   const fence = '`'.repeat(maxBackticks + 1)
-  const trimmedLang = lang.trim()
-  const cleanLang =
-    trimmedLang === 'auto' || isMarkdownFenceLanguage(trimmedLang) ? '' : trimmedLang
-  return `${fence}${cleanLang}\n${code}\n${fence}`
+  const info = formatCodeFenceInfo(lang, title)
+  return `${fence}${info}\n${code}\n${fence}`
 }
 
 function serializeBlock(node: PMNode): string {
@@ -847,7 +850,8 @@ function serializeBlock(node: PMNode): string {
       return '---'
     case 'codeBlock': {
       const lang = String(node.attrs.language || '')
-      return serializeFencedCode(lang, node.textContent)
+      const title = String(node.attrs.title || '')
+      return serializeFencedCode(lang, node.textContent, title)
     }
     case 'mermaidBlock': {
       const code = String(node.attrs.code || '')

@@ -30,6 +30,7 @@ interface InspectorProps {
   onMoveSection?: (headingIndex: number, direction: SectionMoveDirection) => void
   onCopySectionContent?: (headingIndex: number, heading: TocHeading) => void
   onCopySectionLink?: (heading: TocHeading) => void
+  onExtractSectionToNote?: (headingIndex: number, heading: TocHeading) => void
   onNumberHeadings?: (mode: HeadingNumberingMode) => void
   onSelectNote: (id: string) => void
   onOpenWikiLink: (title: string) => Promise<void>
@@ -271,6 +272,7 @@ export const InspectorPanel = memo(function InspectorPanel(props: InspectorProps
         onMoveSection={props.onMoveSection}
         onCopySectionContent={props.onCopySectionContent}
         onCopySectionLink={props.onCopySectionLink}
+        onExtractSectionToNote={props.onExtractSectionToNote}
         onNumberHeadings={props.onNumberHeadings} />}
       {tab === 'links' && (
         <div className="min-h-0 flex-1 overflow-y-auto mv-thin-scroll">

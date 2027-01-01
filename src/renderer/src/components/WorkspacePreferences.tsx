@@ -140,6 +140,7 @@ export function EditorPreferences() {
   const [indent, setIndent] = usePref('tabIndent')
   const [autoPair, setAutoPair] = usePref('autoPair')
   const [paste, setPaste] = usePref('pasteTypography')
+  const [compressLargeImages, setCompressLargeImages] = usePref('compressLargeImages')
   const [typewriter, setTypewriter] = usePref('typewriterMode')
   const [paragraph, setParagraph] = usePref('paragraphFocus')
   const toggles = [
@@ -163,6 +164,12 @@ export function EditorPreferences() {
       {toggles.map(([label, value, setter]) => (
         <SwitchPreferenceRow key={label} label={label} checked={value} onChange={setter} />
       ))}
+      <SwitchPreferenceRow
+        label="超大图片粘贴自动压缩"
+        description="超过 1.5 MB 的 PNG/JPG 自动转为高清 WebP，GIF/SVG 原样保留"
+        checked={compressLargeImages}
+        onChange={setCompressLargeImages}
+      />
     </>
   )
 }

@@ -9,6 +9,7 @@ import {
   ChevronsUpDown,
   Copy,
   Eraser,
+  FileOutput,
   FileSymlink,
   ListOrdered,
   ListTree,
@@ -42,6 +43,7 @@ interface OutlinePanelProps {
   onMoveSection?: (headingIndex: number, direction: SectionMoveDirection) => void
   onCopySectionContent?: (headingIndex: number, heading: TocHeading) => void
   onCopySectionLink?: (heading: TocHeading) => void
+  onExtractSectionToNote?: (headingIndex: number, heading: TocHeading) => void
   onNumberHeadings?: (mode: HeadingNumberingMode) => void
 }
 
@@ -80,6 +82,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
     onMoveSection,
     onCopySectionContent,
     onCopySectionLink,
+    onExtractSectionToNote,
     onNumberHeadings
   }) => {
     const [collapsedIndices, setCollapsedIndices] = useState<Set<number>>(() => new Set())
@@ -487,6 +490,13 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                   icon={<FileSymlink className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   label="复制章节双链"
                   onSelect={() => onCopySectionLink(headings[actionMenu.index])}
+                />
+              )}
+              {canMoveSections && onExtractSectionToNote && (
+                <MenuItem
+                  icon={<FileOutput className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  label="提取为新笔记"
+                  onSelect={() => onExtractSectionToNote(actionMenu.index, headings[actionMenu.index])}
                 />
               )}
               {sectionActionsEnabled && moveAvailability[actionMenu.index] && (

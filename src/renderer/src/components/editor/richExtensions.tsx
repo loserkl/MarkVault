@@ -43,6 +43,8 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Database,
+  FileCode2,
   FileSymlink,
   Info,
   Lightbulb,
@@ -74,6 +76,7 @@ import {
   ZoomOut
 } from 'lucide-react'
 import { copyNoteImageToClipboard, ocrNoteImageOffline } from '../../utils/noteImageActions'
+import { copyCodeBlockAsPng } from '../../utils/codeCardShare'
 import { compileFindRegex, findMatchesInTextNode } from './findMatchEngine'
 import type { NoteSummary } from '@shared/types'
 import { formatRelativeTime } from '../../utils/format'
@@ -855,25 +858,91 @@ const createCodeBlockCardView = (
     getPos
   }) => {
     const [copied, setCopied] = useState(false)
+    const [copyingCard, setCopyingCard] = useState(false)
+    const [copiedCard, setCopiedCard] = useState(false)
     const [formattedState, setFormattedState] = useState(false)
     const [wordWrap, setWordWrap] = useState(false)
     const [expanded, setExpanded] = useState(false)
     const [collapsed, setCollapsed] = useState(false)
+    const [editingTitle, setEditingTitle] = useState(false)
+    const [titleDraft, setTitleDraft] = useState('')
     const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const copiedCardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const formatTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const mountedRef = useRef(true)
 
     useEffect(() => {
+      mountedRef.current = true
       return () => {
+        mountedRef.current = false
         if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+        if (copiedCardTimerRef.current) clearTimeout(copiedCardTimerRef.current)
         if (formatTimerRef.current) clearTimeout(formatTimerRef.current)
       }
     }, [])
 
     const noteId = useContext(EditorNoteIdContext)
     const isEditable = useContext(EditorEditableContext)
+    const isDark = useContext(EditorThemeContext)
     const rawLang = String(node.attrs.language || '').trim()
+    const codeTitle = String(node.attrs.title || '').trim()
     const normalizedLang = normalizeCodeLanguage(rawLang)
     const codeText = node.textContent || ''
+
+    const commitTitle = () => {
+      const cleaned = titleDraft
+        .replace(/[\r\n\t\0-\x1f\x7f"]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 120)
+      if (cleaned !== codeTitle) {
+        updateAttributes({ title: cleaned || null })
+      }
+      setEditingTitle(false)
+    }
+    const titleInputRef = useNodeViewDraftInput<HTMLInputElement>(editingTitle, commitTitle)
+
+    useEffect(() => {
+      if (!editingTitle || !isEditable) return
+      const raf = requestAnimationFrame(() => {
+        titleInputRef.current?.focus({ preventScroll: true })
+        titleInputRef.current?.select()
+      })
+      return () => cancelAnimationFrame(raf)
+    }, [editingTitle, isEditable, titleInputRef])
+
+    const handleCopyCard = async (e: React.MouseEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (copyingCard) return
+      setCopyingCard(true)
+      try {
+        const displayLang =
+          normalizedLang === 'auto' ? (detectedLang || 'text') : normalizedLang
+        const ok = await copyCodeBlockAsPng({
+          code: codeText,
+          lang: displayLang,
+          title: codeTitle,
+          isDark
+        })
+        if (!mountedRef.current) return
+        if (ok) {
+          setCopiedCard(true)
+          if (copiedCardTimerRef.current) clearTimeout(copiedCardTimerRef.current)
+          copiedCardTimerRef.current = setTimeout(() => {
+            if (mountedRef.current) setCopiedCard(false)
+          }, 1500)
+          onToast?.('已复制代码卡片图片到剪贴板', 'success')
+        } else {
+          onToast?.('复制代码图片失败，请重试', 'error')
+        }
+      } catch (err) {
+        if (!mountedRef.current) return
+        onToast?.(err instanceof Error ? err.message : '复制代码图片失败', 'error')
+      } finally {
+        if (mountedRef.current) setCopyingCard(false)
+      }
+    }
     const lineCount = countLinesFast(codeText)
     const isLargeBlock = lineCount > LARGE_CODE_BLOCK_CLAMP_LINES
     const canExpand = isLargeBlock && lineCount <= 1_500
@@ -895,6 +964,8 @@ const createCodeBlockCardView = (
       setExpanded(false)
       setCollapsed(false)
       setCopied(false)
+      setCopiedCard(false)
+      setEditingTitle(false)
       setDetectedLang(null)
     }, [noteId])
 
@@ -1063,9 +1134,66 @@ const createCodeBlockCardView = (
               }}
             />
 
+            {editingTitle && isEditable ? (
+              <input
+                ref={titleInputRef}
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                onBlur={commitTitle}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    commitTitle()
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault()
+                    setEditingTitle(false)
+                  }
+                }}
+                placeholder="文件名（如 index.ts）"
+                aria-label="代码块文件名"
+                className="w-36 h-5 px-1.5 rounded-sm border border-accent bg-window font-mono text-caption text-primary focus:outline-none select-text"
+              />
+            ) : codeTitle ? (
+              <Button
+                variant="plain"
+                size="xs"
+                type="button"
+                disabled={!isEditable}
+                title={isEditable ? '点击修改文件名（留空清除）' : codeTitle}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  if (!isEditable) return
+                  e.stopPropagation()
+                  setTitleDraft(codeTitle)
+                  setEditingTitle(true)
+                }}
+                className="px-1.5 h-5 rounded-sm bg-subtle text-caption font-mono text-secondary max-w-[220px] truncate shrink-0"
+              >
+                <span className="truncate">{codeTitle}</span>
+              </Button>
+            ) : isEditable ? (
+              <IconButton
+                size="xs"
+                type="button"
+                label="设置代码块文件名"
+                className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setTitleDraft('')
+                  setEditingTitle(true)
+                }}
+              >
+                <FileCode2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </IconButton>
+            ) : null}
+
             <span
               className={`px-1.5 py-[1px] rounded-sm bg-subtle/80 text-caption font-mono text-tertiary tabular-nums shrink-0 transition-opacity duration-[var(--mv-dur-fast)] ${
-                collapsed || copied || formattedState || isLargeBlock
+                collapsed || copied || copiedCard || formattedState || isLargeBlock
                   ? 'opacity-100'
                   : 'hidden sm:inline opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
               }`}
@@ -1089,7 +1217,7 @@ const createCodeBlockCardView = (
 
           <div
             className={`flex items-center gap-1 shrink-0 transition-opacity duration-[var(--mv-dur-fast)] ${
-              collapsed || copied || formattedState || isLargeBlock
+              collapsed || copied || copiedCard || formattedState || isLargeBlock
                 ? 'opacity-100'
                 : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
             }`}
@@ -1140,6 +1268,26 @@ const createCodeBlockCardView = (
                 <span>节点树</span>
               </Button>
             )}
+            {['sql', 'mysql', 'postgresql', 'sqlite', 'plsql'].includes(normalizedLang) && (
+              <Button
+                variant="secondary"
+                size="xs"
+                type="button"
+                title="在 SQL 转义工具中打开"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  window.dispatchEvent(
+                    new CustomEvent('mv:open-sql-tool', {
+                      detail: { text: codeText }
+                    })
+                  )
+                }}
+              >
+                <Database className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>SQL 工具</span>
+              </Button>
+            )}
 
             {!collapsed && isEditable && (
               <Button
@@ -1179,6 +1327,31 @@ const createCodeBlockCardView = (
               >
                 <WrapText className="w-3.5 h-3.5" strokeWidth={1.75} />
               </IconButton>
+            )}
+
+            {!collapsed && (
+              <Button
+                variant={copiedCard ? 'primary' : 'plain'}
+                size="xs"
+                type="button"
+                aria-label="复制代码为图片"
+                title="生成 2x 高清代码卡片图片并复制到剪贴板（直发微信/飞书不折行）"
+                disabled={copyingCard}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => void handleCopyCard(e)}
+              >
+                {copiedCard ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 mv-check-pop" strokeWidth={2} />
+                    <span>已转图</span>
+                  </>
+                ) : (
+                  <>
+                    <ImageIcon className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>转图</span>
+                  </>
+                )}
+              </Button>
             )}
 
             <Button
@@ -1300,6 +1473,17 @@ export function createCodeBlockCardExtension(
             return language
           },
           rendered: false
+        },
+        title: {
+          default: null,
+          parseHTML: (element: HTMLElement) =>
+            element.getAttribute('data-title') ||
+            element.firstElementChild?.getAttribute('data-title') ||
+            null,
+          renderHTML: (attrs: Record<string, unknown>) =>
+            typeof attrs.title === 'string' && attrs.title.trim()
+              ? { 'data-title': attrs.title.trim() }
+              : {}
         }
       }
     },

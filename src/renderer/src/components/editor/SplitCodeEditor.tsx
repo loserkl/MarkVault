@@ -41,6 +41,7 @@ import {
   transformMarkdownHeadingNumbering,
   type HeadingNumberingMode
 } from '@shared/headingNumbering'
+import { extractSectionRangeFromMarkdown } from '@shared/noteExtract'
 
 export interface SplitCodeEditorHandle {
   focus: () => void
@@ -65,6 +66,7 @@ export interface SplitCodeEditorHandle {
   restoreCursorAnchor: (anchor: EditorCursorAnchor) => boolean
   insertMarkdownAtAnchor: (anchor: EditorCursorAnchor, md: string) => boolean
   moveSection: (headingIndex: number, direction: SectionMoveDirection) => number | null
+  replaceSectionWithWikiLink: (headingIndex: number, noteTitle: string) => boolean
   applyHeadingNumbering: (mode: HeadingNumberingMode) => number
   insertOrUpdateToc: (
     mode: 'insert' | 'update',
@@ -88,6 +90,7 @@ interface SplitCodeEditorProps {
   onOpenPluginCenter?: () => void
   onOpenSnippetPicker?: (anchor: EditorCursorAnchor) => void
   onSaveSelectionAsSnippet?: (payload: SaveSelectionSnippetPayload) => void
+  onExtractSelectionToNote?: (payload: { contentMd: string }) => Promise<{ title: string } | null>
   onCreateReminderFromText?: (text: string) => void
   onFormatBrushModeChange?: (mode: 'off' | 'once' | 'locked') => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
@@ -110,6 +113,7 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
       onOpenPluginCenter,
       onOpenSnippetPicker,
       onSaveSelectionAsSnippet,
+      onExtractSelectionToNote,
       onCreateReminderFromText,
       onFormatBrushModeChange,
       onToast
@@ -616,6 +620,25 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
           flushPendingEmitRef.current()
           return res.movedHeadingIndex
         },
+        replaceSectionWithWikiLink: (headingIndex, noteTitle) => {
+          const view = viewRef.current
+          if (!view || noteDeletedRef.current) return false
+          const doc = view.state.doc
+          const range = extractSectionRangeFromMarkdown(doc.toString(), headingIndex)
+          if (!range) return false
+          const from = doc.line(range.startLine + 1).from
+          const isEof = range.endLine >= doc.lines
+          const to = isEof ? doc.length : doc.line(range.endLine + 1).from
+          const insert = isEof ? `[[${noteTitle}]]` : `[[${noteTitle}]]\n\n`
+          suppressSyncUntilRef.current = performance.now() + 450
+          view.dispatch({
+            changes: { from, to, insert },
+            selection: { anchor: from + `[[${noteTitle}]]`.length }
+          })
+          view.focus()
+          flushPendingEmitRef.current()
+          return true
+        },
         applyHeadingNumbering: (mode) => {
           const view = viewRef.current
           if (!view || noteDeletedRef.current) return 0
@@ -719,6 +742,38 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
                   if (!text) return
                   setSelectionBubble(null)
                   onCreateReminderFromText(text)
+                }
+              : undefined
+          }
+          onExtractToNote={
+            onExtractSelectionToNote && !note.isDeleted && !note.isLocked && note.noteKind !== 'secret'
+              ? () => {
+                  const view = viewRef.current
+                  if (!view) return
+                  const { from, to } = view.state.selection.main
+                  const contentMd = view.state.sliceDoc(from, to).trim()
+                  if (!contentMd) return
+                  const startNoteId = noteIdRef.current
+                  setSelectionBubble(null)
+                  void onExtractSelectionToNote({ contentMd }).then((created) => {
+                    const liveView = viewRef.current
+                    if (
+                      !created ||
+                      !liveView ||
+                      noteIdRef.current !== startNoteId ||
+                      to > liveView.state.doc.length
+                    ) {
+                      return
+                    }
+                    const link = `[[${created.title}]]`
+                    suppressSyncUntilRef.current = performance.now() + 450
+                    liveView.dispatch({
+                      changes: { from, to, insert: link },
+                      selection: { anchor: from + link.length }
+                    })
+                    liveView.focus()
+                    flushPendingEmitRef.current()
+                  })
                 }
               : undefined
           }

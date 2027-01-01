@@ -58,6 +58,7 @@ const readers = {
   tabIndent: choices(['2', '4'] as const, '2'),
   autoPair: defaultOn,
   pasteTypography: enabled,
+  compressLargeImages: enabled,
   typewriterMode: enabled,
   paragraphFocus: enabled,
   widgetDefaultTab: choices(['tasks', 'memo', 'focus'] as const, 'tasks'),
