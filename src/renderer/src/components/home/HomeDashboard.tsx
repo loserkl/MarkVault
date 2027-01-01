@@ -8,6 +8,7 @@ import { lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type Mut
 import {
   Activity,
   ArrowRight,
+  Bell,
   CalendarDays,
   Check,
   CheckSquare,
@@ -119,13 +120,33 @@ interface HomeDashboardProps {
   statusControls: ReactNode
 }
 
+const MEMO_QUICK_PREFIXES = [
+  { label: '💡 灵感', prefix: '💡 ' },
+  { label: '📝 会议', prefix: '📝 ' },
+  { label: '✅ 复盘', prefix: '✅ ' }
+] as const
+
 const QuickMemoForm = memo(function QuickMemoForm({
-  onSubmit
+  onSubmit,
+  draftRequest
 }: {
   onSubmit: (text: string) => Promise<boolean>
+  draftRequest?: { text: string; seq: number } | null
 }) {
   const [memo, setMemo] = useState('')
   const [busy, setBusy] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!draftRequest) return
+    setMemo(draftRequest.text)
+    requestAnimationFrame(() => {
+      const el = inputRef.current
+      if (!el) return
+      el.focus()
+      const end = el.value.length
+      el.setSelectionRange(end, end)
+    })
+  }, [draftRequest])
   const submit = async () => {
     const text = memo.trim()
     if (!text || busy) return
@@ -140,6 +161,7 @@ const QuickMemoForm = memo(function QuickMemoForm({
   return (
     <form className="mv-home-capture" onSubmit={(event) => { event.preventDefault(); void submit() }}>
       <input
+        ref={inputRef}
         className="min-w-0 flex-1 bg-transparent py-1.5 text-body text-primary placeholder:text-tertiary outline-none select-text"
         aria-label="记一条闪念"
         placeholder="记一条闪念…"
@@ -271,6 +293,7 @@ export const HomeDashboard = memo(function HomeDashboard({
   const [reminderSaving, setReminderSaving] = useState(false)
   const reminderDraftRef = useRef('')
   const [reminderResetTick, setReminderResetTick] = useState(0)
+  const [memoDraftRequest, setMemoDraftRequest] = useState<{ text: string; seq: number } | null>(null)
   const savingReminder = useRef(false)
   const [editing, setEditing] = useState<ReminderItem | 'create' | null>(null)
   const [snooze, setSnooze] = useState<{ reminder: ReminderItem; anchor: HTMLButtonElement } | null>(null)
@@ -309,8 +332,8 @@ export const HomeDashboard = memo(function HomeDashboard({
     setFailed(false)
     try {
       const [recent, pinned, daily, reminders, tasks, insights] = await Promise.all([
-        window.api.listNotes({ sortBy: 'updated_at', sortDir: 'desc', prioritizePinned: false, limit: 4 }),
-        window.api.listNotes({ pinnedOnly: true, limit: 4 }),
+        window.api.listNotes({ sortBy: 'updated_at', sortDir: 'desc', prioritizePinned: false, limit: 6 }),
+        window.api.listNotes({ pinnedOnly: true, limit: 6 }),
         window.api.getDailySummary(),
         window.api.listReminders(),
         window.api.listNoteTasks({ includeDone: false, limit: 13 }),
@@ -867,7 +890,9 @@ export const HomeDashboard = memo(function HomeDashboard({
             <section className="mv-home-bento-card mv-home-stats-card" aria-label="写作统计与专注">
               <div className="mv-home-card-head">
                 <h2 className="mv-home-panel-title">
-                  <Activity size={15} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
+                  <span className="mv-home-icon-badge is-accent" aria-hidden="true">
+                    <Activity size={13} strokeWidth={2} />
+                  </span>
                   <span>写作统计与专注</span>
                 </h2>
                 <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onInsights}>
@@ -881,7 +906,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                     skeletonRows
                   ) : (
                     <dl className="mv-home-metrics">
-                      <div className="mv-home-metric-tile">
+                      <div className="mv-home-metric-tile is-primary">
                         <dt>本周字数</dt>
                         <dd title={insights?.wordsThisWeek.toLocaleString() ?? '0'}>
                           {insights?.wordsThisWeek.toLocaleString() ?? '0'}
@@ -917,45 +942,66 @@ export const HomeDashboard = memo(function HomeDashboard({
               <section className="mv-home-bento-card mv-home-index-card" aria-label="知识库导航">
                 {rootFolders.length > 0 && (
                   <div className="mv-home-index-group">
-                    <div className="mv-home-index-head">
-                      <span className="mv-home-index-title">
-                        <FolderOpen size={13} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
-                        文件夹
-                      </span>
-                      <Button variant="link" size="xs" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={() => onNavigate({ type: 'tree' })}>
-                        目录 <ArrowRight size={12} strokeWidth={1.75} aria-hidden="true" />
+                    <div className="mv-home-card-head">
+                      <h2 className="mv-home-panel-title">
+                        <span className="mv-home-icon-badge is-indigo" aria-hidden="true">
+                          <FolderOpen size={13} strokeWidth={2} />
+                        </span>
+                        <span>文件夹</span>
+                      </h2>
+                      <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={() => onNavigate({ type: 'tree' })}>
+                        目录 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
                       </Button>
                     </div>
                     <div className="mv-home-index-pills">
-                      {rootFolders.map((folder) => (
-                        <button
-                          key={folder.id}
-                          type="button"
-                          data-composite-row
-                          className="mv-home-index-chip mv-keyboard-focus"
-                          aria-label={`打开文件夹 ${folder.name}`}
-                          onClick={() => onNavigate({ type: 'folder', folderId: folder.id })}
-                        >
-                          <FolderOpen size={12} strokeWidth={1.75} className="shrink-0 text-secondary" aria-hidden="true" />
-                          <span className="truncate">{folder.name}</span>
-                          <span className="shrink-0 text-caption tabular-nums text-tertiary">{folder.noteCount ?? 0}</span>
-                        </button>
-                      ))}
+                      {rootFolders.map((folder) => {
+                        const count = folder.noteCount ?? 0
+                        return (
+                          <button
+                            key={folder.id}
+                            type="button"
+                            data-composite-row
+                            className="mv-home-index-chip mv-keyboard-focus"
+                            aria-label={`打开文件夹 ${folder.name}`}
+                            onClick={() => onNavigate({ type: 'folder', folderId: folder.id })}
+                          >
+                            <FolderOpen size={12} strokeWidth={1.75} className="shrink-0 text-secondary" aria-hidden="true" />
+                            <span className="truncate">{folder.name}</span>
+                            {count > 0 && (
+                              <span className="shrink-0 text-caption tabular-nums text-tertiary">{count}</span>
+                            )}
+                          </button>
+                        )
+                      })}
                     </div>
                   </div>
                 )}
 
                 {popularTags.length > 0 && (
                   <div className="mv-home-index-group">
-                    <div className="mv-home-index-head">
-                      <span className="mv-home-index-title">
-                        <Tags size={13} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
-                        常用标签
-                      </span>
-                      <Button variant="link" size="xs" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onManageTags}>
-                        管理 <ArrowRight size={12} strokeWidth={1.75} aria-hidden="true" />
-                      </Button>
-                    </div>
+                    {rootFolders.length === 0 ? (
+                      <div className="mv-home-card-head">
+                        <h2 className="mv-home-panel-title">
+                          <span className="mv-home-icon-badge is-indigo" aria-hidden="true">
+                            <Tags size={13} strokeWidth={2} />
+                          </span>
+                          <span>常用标签</span>
+                        </h2>
+                        <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onManageTags}>
+                          管理 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="mv-home-index-head">
+                        <span className="mv-home-index-title">
+                          <Tags size={13} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
+                          常用标签
+                        </span>
+                        <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onManageTags}>
+                          管理 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                        </Button>
+                      </div>
+                    )}
                     <div className="mv-home-index-pills">
                       {popularTags.map((tag) => (
                         <button
@@ -987,7 +1033,12 @@ export const HomeDashboard = memo(function HomeDashboard({
             <section className="mv-home-column" aria-label="最近编辑">
               <div className="mv-home-section-head">
                 <div className="flex items-center gap-2 min-w-0">
-                  <h2 className="mv-home-section-title">最近编辑</h2>
+                  <h2 className="mv-home-section-title">
+                    <span className="mv-home-icon-badge is-accent" aria-hidden="true">
+                      <FileText size={13} strokeWidth={2} />
+                    </span>
+                    <span>最近编辑</span>
+                  </h2>
                   {pinned.length > 0 && (
                     <div className="mv-home-mini-tabs" role="tablist" aria-label="笔记视图">
                       <button
@@ -1067,12 +1118,32 @@ export const HomeDashboard = memo(function HomeDashboard({
                   </Button>
                 </div>
               )}
+
+              <div className="mv-home-widget-bar">
+                <button
+                  type="button"
+                  data-composite-row
+                  className="mv-home-widget-link mv-keyboard-focus"
+                  onClick={() => onCreateNote()}
+                >
+                  <Plus size={14} strokeWidth={1.75} className="text-secondary shrink-0" aria-hidden="true" />
+                  <span>新建笔记</span>
+                </button>
+                <Button variant="plain" size="xs" onClick={onOpenTemplates}>
+                  从模板新建
+                </Button>
+              </div>
             </section>
 
             <section className="mv-home-column" aria-label="今日闪念">
               <div className="mv-home-section-head">
                 <div className="flex items-center gap-2 min-w-0">
-                  <h2 className="mv-home-section-title">今日闪念</h2>
+                  <h2 className="mv-home-section-title">
+                    <span className="mv-home-icon-badge is-amber" aria-hidden="true">
+                      <CalendarDays size={13} strokeWidth={2} />
+                    </span>
+                    <span>今日闪念</span>
+                  </h2>
                   {data?.daily && data.daily.memos.length > 0 && (
                     <span className="mv-home-section-count">{data.daily.memos.length}</span>
                   )}
@@ -1082,13 +1153,13 @@ export const HomeDashboard = memo(function HomeDashboard({
                 </Button>
               </div>
 
-              <QuickMemoForm onSubmit={handleAppendMemo} />
+              <QuickMemoForm onSubmit={handleAppendMemo} draftRequest={memoDraftRequest} />
 
               {!data && loading ? (
                 skeletonRows
               ) : data?.daily?.memos.length ? (
                 <div className="mv-home-memo-list">
-                  {data.daily.memos.slice(0, 4).map((entry, index) => (
+                  {data.daily.memos.slice(0, 5).map((entry, index) => (
                     <div key={index} className="mv-home-memo-item">
                       <span className="mv-home-memo-time">{entry.time}</span>
                       <span className="min-w-0 line-clamp-2 break-words text-body text-primary leading-snug">
@@ -1098,16 +1169,46 @@ export const HomeDashboard = memo(function HomeDashboard({
                   ))}
                 </div>
               ) : (
-                <div className="mv-home-inline-empty">
-                  <span className="text-footnote text-tertiary">今天还没有闪念</span>
+                <div className="mv-home-memo-empty">
+                  <p className="text-footnote text-tertiary">记录灵感、会议片段或随手想法</p>
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    {MEMO_QUICK_PREFIXES.map(({ label, prefix }) => (
+                      <button
+                        key={label}
+                        type="button"
+                        className="mv-home-quick-chip mv-keyboard-focus"
+                        onClick={() =>
+                          setMemoDraftRequest((prev) => ({ text: prefix, seq: (prev?.seq ?? 0) + 1 }))
+                        }
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
+
+              <div className="mv-home-widget-bar">
+                <span className="text-caption text-tertiary tabular-nums">
+                  {data?.daily?.dateKey ? `归档至 ${data.daily.dateKey}` : '自动归档至今日日记'}
+                </span>
+                {(data?.daily?.memos.length ?? 0) > 5 && (
+                  <Button variant="plain" size="xs" onClick={onOpenDaily}>
+                    还有 {data!.daily!.memos.length - 5} 条
+                  </Button>
+                )}
+              </div>
             </section>
 
             <section className="mv-home-column" aria-label="今日待办与提醒">
               <div className="mv-home-section-head">
                 <div className="flex items-center gap-2 min-w-0">
-                  <h2 className="mv-home-section-title">待办与提醒</h2>
+                  <h2 className="mv-home-section-title">
+                    <span className="mv-home-icon-badge is-coral" aria-hidden="true">
+                      <Bell size={13} strokeWidth={2} />
+                    </span>
+                    <span>待办与提醒</span>
+                  </h2>
                   {data && (
                     <span className="mv-home-section-count">{reminders.length}</span>
                   )}
@@ -1210,27 +1311,35 @@ export const HomeDashboard = memo(function HomeDashboard({
                                   {label}
                                 </span>
                               </button>
-                              <Button
-                                size="xs"
-                                variant="plain"
-                                className="shrink-0"
-                                onClick={(event) => setSnooze({ reminder: item, anchor: event.currentTarget })}
+                              <div
+                                className={`shrink-0 items-center gap-0.5 ${
+                                  snooze?.reminder.id === item.id
+                                    ? 'flex'
+                                    : 'hidden group-hover:flex group-focus-within:flex'
+                                }`}
                               >
-                                稍后 <ChevronDown size={12} strokeWidth={1.75} aria-hidden="true" />
-                              </Button>
-                              <IconButton
-                                size="xs"
-                                danger
-                                label={`删除提醒 ${item.title}`}
-                                disabled={busyReminders.has(item.id)}
-                                className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity"
-                                onClick={(event) => {
-                                  event.stopPropagation()
-                                  void deleteReminder(item)
-                                }}
-                              >
-                                <Trash2 size={13} strokeWidth={1.75} />
-                              </IconButton>
+                                <Button
+                                  size="xs"
+                                  variant="plain"
+                                  className="shrink-0"
+                                  onClick={(event) => setSnooze({ reminder: item, anchor: event.currentTarget })}
+                                >
+                                  稍后 <ChevronDown size={12} strokeWidth={1.75} aria-hidden="true" />
+                                </Button>
+                                <IconButton
+                                  size="xs"
+                                  danger
+                                  label={`删除提醒 ${item.title}`}
+                                  disabled={busyReminders.has(item.id)}
+                                  className="shrink-0"
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    void deleteReminder(item)
+                                  }}
+                                >
+                                  <Trash2 size={13} strokeWidth={1.75} />
+                                </IconButton>
+                              </div>
                             </>
                           )}
                         </div>
@@ -1320,7 +1429,9 @@ export const HomeDashboard = memo(function HomeDashboard({
           <section className="mv-home-bento-card mv-home-tasks-card" aria-label="笔记待办">
             <div className="mv-home-card-head">
               <h2 className="mv-home-panel-title">
-                <ListTodo size={15} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
+                <span className="mv-home-icon-badge is-emerald" aria-hidden="true">
+                  <ListTodo size={13} strokeWidth={2} />
+                </span>
                 <span>笔记待办</span>
                 {data && (
                   <span className="mv-home-section-count">{tasks.length > 12 ? '12+' : tasks.length}</span>
@@ -1350,7 +1461,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                         <Button
                           variant="plain"
                           size="xs"
-                          className="max-w-[42%] min-w-0 shrink-0 bg-subtle/70 text-secondary"
+                          className="mv-home-task-source max-w-[168px] min-w-0 shrink-0"
                           title={task.noteTitle}
                           onClick={() => onOpenNote(task.noteId)}
                         >

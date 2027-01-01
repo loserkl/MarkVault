@@ -51,9 +51,11 @@ export function HomeFocusCard({ embedded = false }: HomeFocusCardProps) {
                   {status}
                 </span>
               </div>
-              <div className="mv-home-focus-track mt-1.5" role="progressbar" aria-label="专注进度" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
-                <div className="mv-home-focus-fill" style={{ transform: `scaleX(${Math.max(0, Math.min(1, progressPct / 100))})` }} />
-              </div>
+              {(running || paused) && (
+                <div className="mv-home-focus-track mt-1.5" role="progressbar" aria-label="专注进度" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
+                  <div className="mv-home-focus-fill" style={{ transform: `scaleX(${Math.max(0, Math.min(1, progressPct / 100))})` }} />
+                </div>
+              )}
             </div>
           </div>
 
