@@ -30,6 +30,7 @@ import {
   AlignVerticalJustifyCenter,
   BookOpen,
   MessageCircle,
+  Lock,
   LockOpen,
   Send,
   Type
@@ -225,7 +226,7 @@ interface EditorHeaderProps {
   webhookChannels?: WebhookChannel[]
   onPushToWebhook?: (channelId: string) => void
   onOpenWebhookSettings?: () => void
-  onExportNote: (format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv') => void
+  onExportNote: (format: 'md' | 'md_zip' | 'docx' | 'html' | 'encrypted_html' | 'pdf' | 'txt' | 'csv') => void
   onExportVaultZip: () => void
   onExportSqliteBackup: () => void
   onOpenHistory: () => void
@@ -502,6 +503,11 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           icon={<FileCode2 className="w-4 h-4" strokeWidth={1.75} />}
           label="导出单文件 HTML"
           onSelect={() => onExportNote('html')}
+        />
+        <MenuItem
+          icon={<Lock className="w-4 h-4" strokeWidth={1.75} />}
+          label="导出加密 HTML（口令保护）"
+          onSelect={() => onExportNote('encrypted_html')}
         />
         <MenuItem
           icon={<FileSpreadsheet className="w-4 h-4" strokeWidth={1.75} />}

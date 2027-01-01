@@ -220,7 +220,7 @@ interface MarkdownEditorProps {
   onOpenHistory: () => void
   onCreateNote: () => void
   onOpenTemplates: () => void
-  onExportNote: (format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv') => void
+  onExportNote: (format: 'md' | 'md_zip' | 'docx' | 'html' | 'encrypted_html' | 'pdf' | 'txt' | 'csv') => void
   onExportVaultZip: () => void
   onExportSqliteBackup: () => void
   onSelectNote: (noteId: string, headingPath?: string) => void

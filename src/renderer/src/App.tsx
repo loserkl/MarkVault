@@ -82,6 +82,7 @@ import {
 } from './hooks/useHotkeys'
 import { UndoStack, neighborAfterDelete } from './utils/undoStack'
 import { SyncStatusPill } from './components/SyncStatusPill'
+import { EncryptedHtmlExportDialog } from './components/EncryptedHtmlExportDialog'
 import { HomeDashboard } from './components/home/HomeDashboard'
 import type { NoteBatchAction } from './components/UnifiedSidebar'
 import type { SettingsTab } from './components/SettingsModal'
@@ -307,6 +308,8 @@ export default function App() {
   const openTagManager = useCallback(() => setTagManagerOpen(true), [])
   const [helpTab, setHelpTab] = useState<HelpTab>('operations')
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [encryptedExportOpen, setEncryptedExportOpen] = useState(false)
+  const [encryptedExportBusy, setEncryptedExportBusy] = useState(false)
   const [conflictCopyId, setConflictCopyId] = useState<string | null>(null)
   const [importProgress, setImportProgress] = useState<ImportProgress | null>(null)
   const handleDismissImportProgress = useCallback(() => setImportProgress(null), [])
@@ -1339,19 +1342,22 @@ export default function App() {
     } catch (error) { toast({ kind: 'error', message: `删除笔记失败：${String(error)}，请重试` }) }
   }, [flushPendingSave, refreshVaultLists, setActiveNote, showUndo, toast])
 
-  const handleExportNote = useCallback(
-    async (format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv') => {
+  const runExportNote = useCallback(
+    async (
+      format: 'md' | 'md_zip' | 'docx' | 'html' | 'encrypted_html' | 'pdf' | 'txt' | 'csv',
+      extraOptions?: { password?: string; passwordHint?: string }
+    ): Promise<boolean> => {
       const curr = activeNoteRef.current
       if (!curr) {
         toast({ kind: 'error', message: '请先选择一篇笔记' })
-        return
+        return false
       }
-      if (!(await flushPendingSave())) return
+      if (!(await flushPendingSave())) return false
       try {
         const latest = activeNoteRef.current ?? curr
         let mermaidImages: Record<string, string> | undefined
         if (
-          (format === 'md' || format === 'md_zip' || format === 'docx' || format === 'html' || format === 'pdf') &&
+          (format === 'md' || format === 'md_zip' || format === 'docx' || format === 'html' || format === 'encrypted_html' || format === 'pdf') &&
           /\bmermaid\b/i.test(latest.contentMd)
         ) {
           const { renderNoteMermaidImagesToPngMap } = await import('./utils/mermaidExport')
@@ -1360,19 +1366,23 @@ export default function App() {
             mermaidImages = rendered
           }
         }
-        const res = await window.api.exportNote(
-          latest.id,
-          format,
-          mermaidImages ? { mermaidImages } : undefined
-        )
+        const callOptions =
+          mermaidImages || extraOptions
+            ? { ...(mermaidImages ? { mermaidImages } : {}), ...(extraOptions ?? {}) }
+            : undefined
+        const res = await window.api.exportNote(latest.id, format, callOptions)
         if (res) {
           const assetCount = res.assetCount ?? 0
           const message =
-            assetCount > 0
-              ? format === 'md'
-                ? `导出完成（已附带 ${assetCount} 张图片至同目录 assets/）`
-                : `导出完成（含 ${assetCount} 张图片）`
-              : '导出完成'
+            format === 'encrypted_html'
+              ? assetCount > 0
+                ? `加密 HTML 导出完成（含 ${assetCount} 张内嵌图片，已口令保护）`
+                : '加密 HTML 导出完成（已口令保护）'
+              : assetCount > 0
+                ? format === 'md'
+                  ? `导出完成（已附带 ${assetCount} 张图片至同目录 assets/）`
+                  : `导出完成（含 ${assetCount} 张图片）`
+                : '导出完成'
           toast({
             kind: 'success',
             message,
@@ -1382,15 +1392,48 @@ export default function App() {
             },
             durationMs: 5000
           })
+          return true
         }
+        return false
       } catch (err) {
         toast({
           kind: 'error',
           message: `导出失败：${err instanceof Error ? err.message : String(err)}`
         })
+        return false
       }
     },
     [flushPendingSave, toast]
+  )
+
+  const handleExportNote = useCallback(
+    async (format: 'md' | 'md_zip' | 'docx' | 'html' | 'encrypted_html' | 'pdf' | 'txt' | 'csv') => {
+      if (format === 'encrypted_html') {
+        if (!activeNoteRef.current) {
+          toast({ kind: 'error', message: '请先选择一篇笔记' })
+          return
+        }
+        setEncryptedExportOpen(true)
+        return
+      }
+      await runExportNote(format)
+    },
+    [runExportNote, toast]
+  )
+
+  const handleConfirmEncryptedExport = useCallback(
+    async (params: { password: string; hint?: string }): Promise<boolean> => {
+      setEncryptedExportBusy(true)
+      try {
+        return await runExportNote('encrypted_html', {
+          password: params.password,
+          passwordHint: params.hint
+        })
+      } finally {
+        setEncryptedExportBusy(false)
+      }
+    },
+    [runExportNote]
   )
 
   const handleExportVaultZip = useCallback(async (explicitFolderId?: string | null) => {
@@ -2013,7 +2056,7 @@ export default function App() {
       options?: { explicit?: boolean }
     ): Promise<boolean> => {
       try {
-        const res = await window.api.importClipboardFiles(folderId, hintedPaths)
+        const res = await window.api.importClipboardFiles(folderId, hintedPaths, options?.explicit)
         if (res.status === 'no-files') {
           if (options?.explicit) {
             toast({ kind: 'info', message: '剪贴板中没有可导入的文件（请先复制 .md 等文件）' })
@@ -2488,8 +2531,28 @@ export default function App() {
     }
     const onOpenSql = (e: Event) => {
       const detail = (e as CustomEvent<{ text?: string }>).detail
+      const text = typeof detail?.text === 'string' ? detail.text : ''
+      const sqlWorkbench = pluginsRef.current.find((p) => p.manifest.id === 'builtin.sql-workbench')
+      if (!sqlWorkbench || sqlWorkbench.enabled) {
+        void window.api
+          .openPluginWindow('builtin.sql-workbench', {
+            handoff: text
+              ? {
+                  id: crypto.randomUUID(),
+                  sourcePluginId: 'workspace',
+                  kind: 'text-transfer',
+                  text,
+                  createdAt: Date.now()
+                }
+              : undefined
+          })
+          .catch(() => {
+            handleOpenPlugin('builtin.sql-escape', { initialText: text || null })
+          })
+        return
+      }
       handleOpenPlugin('builtin.sql-escape', {
-        initialText: typeof detail?.text === 'string' ? detail.text : null
+        initialText: text || null
       })
     }
     window.addEventListener('mv:open-json-tool', onOpenJson)
@@ -4088,7 +4151,7 @@ export default function App() {
   }, [flushPendingSave])
 
   const handleExportNoteCb = useCallback(
-    (fmt: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv') => {
+    (fmt: 'md' | 'md_zip' | 'docx' | 'html' | 'encrypted_html' | 'pdf' | 'txt' | 'csv') => {
       void handleExportNote(fmt)
     },
     [handleExportNote]
@@ -4783,6 +4846,14 @@ export default function App() {
           />
         </FeatureBoundary>
       </LazyPresence>
+
+      <EncryptedHtmlExportDialog
+        open={encryptedExportOpen}
+        noteTitle={activeNote?.title ?? ''}
+        submitting={encryptedExportBusy}
+        onClose={() => setEncryptedExportOpen(false)}
+        onConfirm={handleConfirmEncryptedExport}
+      />
 
       <LazyPresence open={dailyHubOpen}>
         <FeatureBoundary>

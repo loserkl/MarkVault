@@ -17,6 +17,7 @@ export interface WebToolBookmarkBarProps {
   onSaveDraft: () => void
   onDeleteBookmark: (bookmarkId: string) => void
   onNavigateBookmark: (url: string) => void
+  onOpenBookmarkInNewTab?: (url: string) => void
   onEditBookmark: (bookmark: WebToolBookmarkItem) => void
   onCloseEditor: () => void
 }
@@ -34,6 +35,7 @@ export const WebToolBookmarkBar: React.FC<WebToolBookmarkBarProps> = ({
   onSaveDraft,
   onDeleteBookmark,
   onNavigateBookmark,
+  onOpenBookmarkInNewTab,
   onEditBookmark,
   onCloseEditor
 }) => {
@@ -74,8 +76,25 @@ export const WebToolBookmarkBar: React.FC<WebToolBookmarkBarProps> = ({
                 <button
                   type="button"
                   data-composite-row
-                  title={`${item.title}\n${item.url}`}
-                  onClick={() => onNavigateBookmark(item.url)}
+                  title={
+                    onOpenBookmarkInNewTab
+                      ? `${item.title}\n${item.url}\n（⌘/Ctrl+点击 或 中键在新标签打开）`
+                      : `${item.title}\n${item.url}`
+                  }
+                  onClick={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && onOpenBookmarkInNewTab) {
+                      e.preventDefault()
+                      onOpenBookmarkInNewTab(item.url)
+                      return
+                    }
+                    onNavigateBookmark(item.url)
+                  }}
+                  onAuxClick={(e) => {
+                    if (e.button === 1 && onOpenBookmarkInNewTab) {
+                      e.preventDefault()
+                      onOpenBookmarkInNewTab(item.url)
+                    }
+                  }}
                   className="inline-flex items-center gap-1 h-5 pl-2 pr-1.5 max-w-44 truncate focus:outline-none"
                 >
                   <Star

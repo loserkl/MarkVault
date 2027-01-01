@@ -1273,7 +1273,7 @@ const createCodeBlockCardView = (
                 variant="secondary"
                 size="xs"
                 type="button"
-                title="在 SQL 转义工具中打开"
+                title="在 SQL 工作台中打开"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={(e) => {
                   e.stopPropagation()

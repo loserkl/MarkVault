@@ -487,3 +487,5 @@ export interface PathExistenceCheck {
   exists: boolean
   kind: 'file' | 'folder' | null
 }
+
+export type { WebToolTabSummary } from './webToolTabs'

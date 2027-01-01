@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { fileClipboardFormat } from '../../shared/clipboardEnhanced'
+import { resolveWindowsPowerShellPath } from './winPowerShell'
 
 const run = promisify(execFile)
 const stagingRoot = path.join(os.tmpdir(), 'markvault-file-clipboard')
@@ -39,7 +40,18 @@ $files = New-Object System.Collections.Specialized.StringCollection
 foreach ($file in ($env:MARKVAULT_CLIPBOARD_FILES | ConvertFrom-Json)) {
   [void]$files.Add([string]$file)
 }
-[System.Windows.Forms.Clipboard]::SetFileDropList($files)
+$lastErr = $null
+for ($attempt = 0; $attempt -lt 6; $attempt++) {
+  try {
+    [System.Windows.Forms.Clipboard]::SetFileDropList($files)
+    $lastErr = $null
+    break
+  } catch {
+    $lastErr = $_
+    Start-Sleep -Milliseconds 60
+  }
+}
+if ($null -ne $lastErr) { throw $lastErr }
 `
 
 const macReadScript = `
@@ -76,7 +88,15 @@ const windowsReadScript = `
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$files = @([System.Windows.Forms.Clipboard]::GetFileDropList() | Select-Object -First 50)
+$files = @()
+for ($attempt = 0; $attempt -lt 3; $attempt++) {
+  try {
+    $files = @([System.Windows.Forms.Clipboard]::GetFileDropList() | Select-Object -First 50)
+    break
+  } catch {
+    Start-Sleep -Milliseconds 50
+  }
+}
 ConvertTo-Json -Compress -InputObject $files
 `
 
@@ -185,18 +205,16 @@ export async function hasClipboardFileCandidate(clipboardApi: {
 }
 
 /** Only request file references after detecting a changed file clipboard. */
-export async function readFilePathsFromClipboard(signal?: AbortSignal): Promise<string[]> {
+export async function readFilePathsFromClipboard(
+  signal?: AbortSignal,
+  timeoutOverrideMs?: number
+): Promise<string[]> {
   if (process.platform !== 'darwin' && process.platform !== 'win32') return []
   try {
     const isWin = process.platform === 'win32'
-    const options = { timeout: isWin ? 5000 : 2000, windowsHide: true, maxBuffer: 256 * 1024, signal }
-    const powershell = path.win32.join(
-      process.env.SystemRoot || 'C:\\Windows',
-      'System32',
-      'WindowsPowerShell',
-      'v1.0',
-      'powershell.exe'
-    )
+    const timeout = timeoutOverrideMs ?? (isWin ? 5000 : 2000)
+    const options = { timeout, windowsHide: true, maxBuffer: 256 * 1024, signal }
+    const powershell = resolveWindowsPowerShellPath()
     const { stdout } = process.platform === 'darwin'
       ? await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', macReadScript], options)
       : await run(powershell, [
@@ -319,7 +337,7 @@ async function writeMacFileReferencesOnce(paths: readonly string[]): Promise<boo
 
     // Cross-process readback forces pboard to validate the writer PID while it is still alive
     // and materialize public.file-url before we allow the writer to exit.
-    const committed = await readFilePathsFromClipboard()
+    const committed = await readFilePathsFromClipboard(undefined, 4500)
     const verified = matchesExpectedFilePaths(committed, paths)
     const exitResult = await releaseWriter()
     if (exitResult.error) throw exitResult.error
@@ -344,15 +362,18 @@ async function writeFileReferences(paths: readonly string[]): Promise<void> {
     if (process.platform === 'darwin') {
       for (let attempt = 0; attempt < macWriteMaxAttempts; attempt++) {
         if (await writeMacFileReferencesOnce(paths)) return
+        if (attempt + 1 < macWriteMaxAttempts) {
+          await new Promise((r) => setTimeout(r, 80))
+        }
       }
       throw new Error('Pasteboard did not commit file references')
     } else {
-      await run('powershell.exe', [
+      await run(resolveWindowsPowerShellPath(), [
         '-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand',
         Buffer.from(windowsCopyScript, 'utf16le').toString('base64')
       ], {
         env: { ...process.env, MARKVAULT_CLIPBOARD_FILES: JSON.stringify(paths) },
-        timeout: 5000,
+        timeout: 8000,
         windowsHide: true
       })
     }
@@ -368,11 +389,12 @@ export function copyFilePathsToClipboard(filePaths: readonly string[]): Promise<
   return write
 }
 
-async function removeExpiredCopies(): Promise<void> {
+async function removeExpiredCopies(skipDirName?: string): Promise<void> {
   const cutoff = Date.now() - stagingMaxAgeMs
   const entries = await fs.promises.readdir(stagingRoot, { withFileTypes: true })
   for (const entry of entries) {
     if (!entry.isDirectory() || !entry.name.startsWith('copy-')) continue
+    if (skipDirName && entry.name === skipDirName) continue
     const directory = path.join(stagingRoot, entry.name)
     const stat = await fs.promises.lstat(directory).catch(() => null)
     if (stat && stat.mtimeMs < cutoff) {
@@ -461,7 +483,7 @@ export async function copyFilesToClipboard(
   }
 
   // The pasteboard holds file references, so keep the current copy even after MarkVault closes.
-  void removeExpiredCopies().catch(() => undefined)
+  void removeExpiredCopies(path.basename(directory)).catch(() => undefined)
 }
 
 export async function copyFileToClipboard(fileName: string, writeFile: (filePath: string) => void): Promise<void> {

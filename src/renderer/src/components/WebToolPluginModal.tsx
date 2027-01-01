@@ -16,6 +16,7 @@ import {
   KeyRound,
   Loader2,
   Pencil,
+  Plus,
   Power,
   RotateCw,
   Scissors,
@@ -38,7 +39,8 @@ import type {
   WebToolFindMatchItem,
   WebToolFindOptions,
   WebToolFindResult,
-  WebToolPageState
+  WebToolPageState,
+  WebToolTabSummary
 } from '@shared/workbenchTypes'
 import { formatLocalHtmlDisplayPath, isHttpWebUrl, isLocalHtmlFileUrl } from '@shared/localHtmlUrl'
 import { formatWebDocLinkMarkdown, isSameAsHomepageUrl } from '@shared/pluginCandidateHelpers'
@@ -99,6 +101,9 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
 }) => {
   const visible = useContext(StandalonePluginContext)?.visible ?? open
   const [pageState, setPageState] = useState<WebToolPageState>({ status: 'loading' })
+  const [tabs, setTabs] = useState<WebToolTabSummary[]>([])
+  const tabsRef = useRef<WebToolTabSummary[]>(tabs)
+  tabsRef.current = tabs
   const [slow, setSlow] = useState(false)
   const [reloadAttempt, setReloadAttempt] = useState(0)
   const [copiedUrl, setCopiedUrl] = useState(false)
@@ -490,6 +495,20 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   useLayoutEffect(() => window.api.onWebToolState(setPageState), [])
 
   useEffect(() => {
+    const offTabs = window.api?.onWebToolTabs?.((nextTabs) => {
+      if (Array.isArray(nextTabs)) setTabs(nextTabs)
+    })
+    if (open && visible) {
+      void window.api?.listWebToolTabs?.().then((list) => {
+        if (Array.isArray(list)) setTabs(list)
+      }).catch(() => undefined)
+    }
+    return () => {
+      offTabs?.()
+    }
+  }, [open, visible, displayPlugin?.id])
+
+  useEffect(() => {
     return window.api?.onWebToolCredentialPrompt?.((prompt) => {
       setCredentialPrompt(prompt)
     })
@@ -596,7 +615,10 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
     cancelAddressEdit: () => {},
     startAddressEdit: () => {},
     closeBookmarkEditor: () => {},
-    closeCredentialPanel: () => {}
+    closeCredentialPanel: () => {},
+    createTab: (_url?: string) => {},
+    closeTab: (_tabId: string) => {},
+    cycleTab: (_delta: -1 | 1) => {}
   })
 
   useEffect(() => {
@@ -611,6 +633,21 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
         return
       }
       if (mod && !event.altKey) {
+        if (!hostEnhancementRef.current.isLocalHtml) {
+          if (!event.shiftKey && event.code === 'KeyT') {
+            event.preventDefault()
+            event.stopPropagation()
+            hostEnhancementRef.current.createTab()
+            return
+          }
+          if (!event.shiftKey && event.code === 'KeyW' && tabsRef.current.length > 1) {
+            event.preventDefault()
+            event.stopPropagation()
+            const activeTab = tabsRef.current.find((t) => t.active)
+            if (activeTab) hostEnhancementRef.current.closeTab(activeTab.id)
+            return
+          }
+        }
         if (event.code === 'Equal' || event.code === 'NumpadAdd' || event.key === '+') {
           event.preventDefault()
           event.stopPropagation()
@@ -641,6 +678,12 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
           hostEnhancementRef.current.startAddressEdit()
           return
         }
+      }
+      if (!hostEnhancementRef.current.isLocalHtml && event.ctrlKey && !event.metaKey && !event.altKey && event.code === 'Tab' && tabsRef.current.length > 1) {
+        event.preventDefault()
+        event.stopPropagation()
+        hostEnhancementRef.current.cycleTab(event.shiftKey ? -1 : 1)
+        return
       }
       if (event.key === 'Escape') {
         if (document.body.querySelector('[data-page-guide], .mv-portal-menu, [role="alertdialog"]')) return
@@ -834,6 +877,53 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
     }
   }
 
+  const handleCreateTab = async (url?: string) => {
+    if (isLocalHtml) return
+    try {
+      const res = await window.api?.createWebToolTab?.(url)
+      if (res && !res.ok) {
+        onToast?.(res.error || '新建标签页失败', 'info')
+        return
+      }
+      if (res?.tabs) setTabs(res.tabs)
+      setFindListOpen(false)
+      setFindResult(null)
+    } catch {
+      onToast?.('新建标签页失败', 'error')
+    }
+  }
+
+  const handleSwitchTab = async (tabId: string) => {
+    try {
+      const nextTabs = await window.api?.switchWebToolTab?.(tabId)
+      if (Array.isArray(nextTabs)) setTabs(nextTabs)
+      setFindListOpen(false)
+      setFindResult(null)
+    } catch {
+      // ignore
+    }
+  }
+
+  const handleCloseTab = async (tabId: string) => {
+    try {
+      const nextTabs = await window.api?.closeWebToolTab?.(tabId)
+      if (Array.isArray(nextTabs)) setTabs(nextTabs)
+      setFindListOpen(false)
+      setFindResult(null)
+    } catch {
+      // ignore
+    }
+  }
+
+  const handleCycleTab = async (delta: -1 | 1) => {
+    const list = tabsRef.current
+    if (list.length <= 1) return
+    const curIdx = Math.max(0, list.findIndex((t) => t.active))
+    const nextIdx = (curIdx + delta + list.length) % list.length
+    const target = list[nextIdx]
+    if (target) await handleSwitchTab(target.id)
+  }
+
   const runClipExtract = async (mode: 'article' | 'selection') => {
     setClipMode(mode)
     setClipLoading(true)
@@ -949,7 +1039,10 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
     cancelAddressEdit,
     startAddressEdit,
     closeBookmarkEditor: () => setBookmarkEditorOpen(false),
-    closeCredentialPanel
+    closeCredentialPanel,
+    createTab: (url) => { void handleCreateTab(url) },
+    closeTab: (tabId) => { void handleCloseTab(tabId) },
+    cycleTab: (delta) => { void handleCycleTab(delta) }
   }
 
   contextActionHandlerRef.current = (action) => {
@@ -1464,6 +1557,70 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
       onClose={onClose}
     >
       <div className="relative flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
+        {!isLocalHtml && tabs.length > 1 && (
+          <div
+            data-web-tool-tabs
+            role="tablist"
+            aria-label="网页标签页"
+            className="h-8 shrink-0 px-2 border-b border-separator/70 bg-list/70 dark:bg-sidebar/60 flex items-center gap-1 overflow-x-auto mv-thin-scroll"
+          >
+            {tabs.map((tab) => (
+              <div
+                key={tab.id}
+                role="tab"
+                aria-selected={tab.active}
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault()
+                    void handleCloseTab(tab.id)
+                  }
+                }}
+                className={`group inline-flex items-center gap-1 h-6 pl-2 pr-1 rounded-md border text-caption max-w-48 shrink-0 transition-colors ${
+                  tab.active
+                    ? 'border-accent/60 bg-window text-primary font-medium'
+                    : 'border-transparent bg-transparent text-secondary hover:bg-subtle hover:text-primary'
+                }`}
+              >
+                <button
+                  type="button"
+                  data-composite-row
+                  title={`${tab.title}\n${tab.url}`}
+                  onClick={() => {
+                    if (!tab.active) void handleSwitchTab(tab.id)
+                  }}
+                  className="inline-flex items-center gap-1.5 min-w-0 flex-1 text-left focus:outline-none"
+                >
+                  {tab.status === 'loading' ? (
+                    <Loader2 className="w-3 h-3 shrink-0 animate-spin text-accent" strokeWidth={1.75} />
+                  ) : (
+                    <Globe
+                      className={`w-3 h-3 shrink-0 ${tab.active ? 'text-accent' : 'text-tertiary'}`}
+                      strokeWidth={1.75}
+                    />
+                  )}
+                  <span className="truncate">{tab.title}</span>
+                </button>
+                <button
+                  type="button"
+                  data-composite-row
+                  aria-label={`关闭标签页 ${tab.title}`}
+                  title="关闭标签页"
+                  onClick={() => void handleCloseTab(tab.id)}
+                  className="w-4 h-4 shrink-0 inline-flex items-center justify-center rounded-sm text-tertiary hover:bg-subtle hover:text-primary"
+                >
+                  <X className="w-3 h-3" strokeWidth={1.75} />
+                </button>
+              </div>
+            ))}
+            <IconButton
+              size="xs"
+              label="新建标签页 (⌘T / Ctrl+T)"
+              onClick={() => void handleCreateTab()}
+            >
+              <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          </div>
+        )}
         <div data-guide-target="web-tool-navigation" className="h-9 shrink-0 px-3 border-b border-separator/70 bg-list/50 dark:bg-sidebar/40 flex items-center gap-1.5">
           {pageState.canGoBack && (
             <IconButton size="xs" label="返回上一页" onClick={goBack}>
@@ -1698,6 +1855,16 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
               </Button>
             </>
           )}
+          {!isLocalHtml && !findOpen && tabs.length <= 1 && (
+            <IconButton
+              size="xs"
+              data-web-tool-new-tab
+              label="新建标签页 (⌘T / Ctrl+T)"
+              onClick={() => void handleCreateTab()}
+            >
+              <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          )}
           <span className="h-3.5 w-px bg-separator/80 mx-0.5 shrink-0" aria-hidden="true" />
           <IconButton
             size="xs"
@@ -1743,6 +1910,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
             onSaveDraft={() => void handleSaveBookmarkDraft()}
             onDeleteBookmark={(id) => void handleDeleteBookmark(id)}
             onNavigateBookmark={(url) => void handleNavigateBookmark(url)}
+            onOpenBookmarkInNewTab={(url) => void handleCreateTab(url)}
             onEditBookmark={(bm) =>
               openBookmarkEditorFor({ id: bm.id, title: bm.title, url: bm.url })
             }

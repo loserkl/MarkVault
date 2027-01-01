@@ -6,7 +6,7 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type { AiMemory, MemoryChange } from '../shared/ai/assistantTasks'
 import type { GitDigest, GitDigestPeriod } from '../shared/ai/gitDigest'
 import type { OrganizationReport } from '../shared/ai/organize'
-import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderDirectoryListOptions, FolderPathResolveResult, FolderSearchOpenMode, FolderSearchOptions, FolderSearchPreviewResult, FolderSearchQuickScope, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInsertWithAttachmentsPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, PluginToAiHandoffPayload, WebToolBookmarkItem, WebToolClipResult, WebToolContextAction, WebToolCredentialPrompt, WebToolCredentialSummary, WebToolCredentialUpsertInput, WebToolFindCommand, WebToolFindOptions, WebToolFindResult, WebToolPageState } from '../shared/workbenchTypes'
+import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderDirectoryListOptions, FolderPathResolveResult, FolderSearchOpenMode, FolderSearchOptions, FolderSearchPreviewResult, FolderSearchQuickScope, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInsertWithAttachmentsPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, PluginToAiHandoffPayload, WebToolBookmarkItem, WebToolClipResult, WebToolContextAction, WebToolCredentialPrompt, WebToolCredentialSummary, WebToolCredentialUpsertInput, WebToolFindCommand, WebToolFindOptions, WebToolFindResult, WebToolPageState, WebToolTabSummary } from '../shared/workbenchTypes'
 import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
 import type {
   PluginInvokeAction,
@@ -592,13 +592,14 @@ export const api = {
     ipcRenderer.invoke('import:dropped-paths', filePaths, targetFolderId),
   importClipboardFiles: (
     targetFolderId: string | null,
-    hintedPaths?: string[]
+    hintedPaths?: string[],
+    explicit?: boolean
   ): Promise<ClipboardFileImportResult> =>
-    ipcRenderer.invoke('import:clipboard-files', targetFolderId, hintedPaths),
+    ipcRenderer.invoke('import:clipboard-files', targetFolderId, hintedPaths, explicit),
   exportNote: (
     noteId: string,
-    format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv',
-    options?: { mermaidImages?: Record<string, string> }
+    format: 'md' | 'md_zip' | 'docx' | 'html' | 'encrypted_html' | 'pdf' | 'txt' | 'csv',
+    options?: { mermaidImages?: Record<string, string>; password?: string; passwordHint?: string }
   ): Promise<{ filePath: string; assetCount?: number; missingAssets?: string[] } | null> =>
     ipcRenderer.invoke('export:note', noteId, format, options),
   exportVaultZip: (
@@ -1368,6 +1369,20 @@ export const api = {
   clearWebToolFind: (): Promise<boolean> => ipcRenderer.invoke('web-tool:find-clear'),
   readWebToolSelection: (): Promise<string> => ipcRenderer.invoke('web-tool:read-selection'),
   focusWebToolPage: (): Promise<boolean> => ipcRenderer.invoke('web-tool:focus-page'),
+  listWebToolTabs: (): Promise<WebToolTabSummary[]> => ipcRenderer.invoke('web-tool:list-tabs'),
+  createWebToolTab: (
+    url?: string
+  ): Promise<{ ok: boolean; tabId?: string; tabs: WebToolTabSummary[]; error?: string }> =>
+    ipcRenderer.invoke('web-tool:create-tab', url),
+  switchWebToolTab: (tabId: string): Promise<WebToolTabSummary[]> =>
+    ipcRenderer.invoke('web-tool:switch-tab', tabId),
+  closeWebToolTab: (tabId: string): Promise<WebToolTabSummary[]> =>
+    ipcRenderer.invoke('web-tool:close-tab', tabId),
+  onWebToolTabs: (callback: (tabs: WebToolTabSummary[]) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, tabs: WebToolTabSummary[]) => callback(tabs)
+    ipcRenderer.on('web-tool:tabs', handler)
+    return () => ipcRenderer.removeListener('web-tool:tabs', handler)
+  },
   onWebToolFindCommand: (callback: (command: WebToolFindCommand) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, command: WebToolFindCommand) => callback(command)
     ipcRenderer.on('web-tool:find-command', handler)
@@ -1541,6 +1556,24 @@ export const api = {
     ipcRenderer.invoke('pin:set-click-through', id, enabled),
   focusPinWindow: (id: string): Promise<boolean> => ipcRenderer.invoke('pin:focus', id),
   copyPinToClipboard: (id: string): Promise<boolean> => ipcRenderer.invoke('pin:copy', id),
+  ocrPinWindow: (
+    id: string,
+    language?: 'auto' | 'zh' | 'en'
+  ): Promise<{ ok: boolean; text: string; table: string; error?: string }> =>
+    ipcRenderer.invoke('pin:ocr', id, language),
+  openPinInOcr: (id: string): Promise<boolean> => ipcRenderer.invoke('pin:open-in-ocr', id),
+  ocrScreenshotImage: (
+    dataUrl: string,
+    language?: 'auto' | 'zh' | 'en'
+  ): Promise<{ ok: boolean; text: string; table: string; error?: string }> =>
+    ipcRenderer.invoke('screenshot:ocr-image', dataUrl, language),
+  openScreenshotImageInOcr: (dataUrl: string): Promise<boolean> =>
+    ipcRenderer.invoke('screenshot:open-image-in-ocr', dataUrl),
+  onPinTriggerOcr: (callback: (pinId: string) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, pinId: string) => callback(pinId)
+    ipcRenderer.on('pin:trigger-ocr', handler)
+    return () => ipcRenderer.removeListener('pin:trigger-ocr', handler)
+  },
   savePinAsPng: (id: string): Promise<{ filePath: string } | null> =>
     ipcRenderer.invoke('pin:save', id),
   insertPinToActiveNote: (id: string): Promise<boolean> =>

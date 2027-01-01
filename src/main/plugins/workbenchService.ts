@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { ApiWorkbenchRequest, ApiWorkbenchResponse, OcrRegion, OcrWorkbenchResponse } from '../../shared/workbenchTypes'
 import { networkGuard, OfflineModeBlockedError } from '../core/networkGuard'
+import { resolveWindowsPowerShellPath } from '../core/winPowerShell'
 
 const execFileAsync = promisify(execFile)
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -118,11 +119,17 @@ export function formatOcrRegions(input: OcrRegion[]): OcrWorkbenchResponse {
     const words: string[] = []
     let last: OcrRegion | undefined
     for (const region of row) {
+      const curText = region.text.trim()
+      const prevText = last?.text.trim() ?? ''
       const gap = last ? region.x - (last.x + last.width) : 0
-      const separator = last && gap > Math.max(last.height, region.height) * 1.5 ? '\t' : 
-        last && /[\u3400-\u9fff]$/.test(last.text) && /^[\u3400-\u9fff]/.test(region.text) ? '' : ' '
+      const cjkOrFullWidthEnd = /[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]$/
+      const cjkOrFullWidthStart = /^[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]/
+      const separator = last && gap > Math.max(last.height, region.height) * 1.5 ? '\t' :
+        last && (cjkOrFullWidthEnd.test(prevText) || cjkOrFullWidthStart.test(curText)) &&
+        (cjkOrFullWidthEnd.test(prevText) && cjkOrFullWidthStart.test(curText)) ? '' :
+        last && (/[，。！？；：、）\]】]$/.test(prevText) || /^[，。！？；：、）\]】]/.test(curText)) ? '' : ' '
       if (last) words.push(separator)
-      words.push(region.text.trim())
+      words.push(curText)
       last = region
     }
     const line = words.join('')
@@ -186,7 +193,7 @@ export async function recognizeWorkbenchImage(
         ;({ stdout } = await execFileAsync(helper, [imagePath, language], options))
       } else if (process.platform === 'win32') {
         const helper = resourcePath ? path.join(resourcePath, 'bin/markvault-ocr.ps1') : path.join(appPath, 'native/windows/markvault-ocr.ps1')
-        ;({ stdout } = await execFileAsync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', helper, '-ImagePath', imagePath, '-Language', language], options))
+        ;({ stdout } = await execFileAsync(resolveWindowsPowerShellPath(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', helper, '-ImagePath', imagePath, '-Language', language], options))
       } else {
         throw new Error('系统 OCR 支持 macOS 与 Windows')
       }

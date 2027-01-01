@@ -477,7 +477,7 @@ export class ClipboardHistoryService {
     if (this.pollInFlightPromise) {
       await Promise.race([
         this.pollInFlightPromise.catch(() => undefined),
-        new Promise<void>((resolve) => setTimeout(resolve, 160))
+        new Promise<void>((resolve) => setTimeout(resolve, 600))
       ])
     }
     try {

@@ -147,6 +147,9 @@ export interface ScreenshotServiceDeps {
   manageGlobalShortcuts?: boolean
   onShortcutConfigChanged?: (accelerator: string) => void
   onCopiedImage?: (dataUrl: string, width?: number, height?: number) => void
+  onRecognizeImage?: (dataUrl: string, language?: 'auto' | 'zh' | 'en') => Promise<{ text: string; table: string }>
+  onOpenInOcrTool?: (dataUrl: string) => boolean
+  copyTextToClipboard?: (text: string) => Promise<boolean>
   onNotify?: (title: string, body: string) => void
 }
 
@@ -2344,12 +2347,93 @@ export class ScreenshotService {
       return { ok: true, action: 'workbench' }
     }
 
+    if (input.action === 'ocr') {
+      if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
+      if (restoreMainWindow) {
+        const mainWin = this.deps.getMainWindow()
+        if (mainWin && !mainWin.isDestroyed()) mainWin.show()
+      }
+      const res = await this.ocrImageDataUrl(input.dataUrl, { copyToClipboard: true })
+      if (!res.ok) {
+        this.deps.onNotify?.('截图提取文字失败', res.error || '未能识别截图中的文字')
+      } else if (!res.text.trim()) {
+        this.deps.onNotify?.('未识别到文字', '请框选更清晰的文字区域后重试')
+      } else {
+        const firstLine = res.text.split(/\r?\n/).find((l) => l.trim())?.trim() ?? ''
+        const preview = firstLine.length > 60 ? `${firstLine.slice(0, 59)}…` : firstLine
+        this.deps.onNotify?.(`已提取并复制 ${res.text.length} 字`, preview || '文字已复制到剪贴板')
+      }
+      return { ok: res.ok, action: 'ocr', error: res.error }
+    }
+
     if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
     return { ok: false, action: input.action }
   }
 
   async copyTextToClipboard(text: string): Promise<boolean> {
+    if (this.deps.copyTextToClipboard) {
+      return this.deps.copyTextToClipboard(text)
+    }
     return writeSystemClipboardText(text)
+  }
+
+  async ocrImageDataUrl(
+    dataUrl: string,
+    options?: { language?: 'auto' | 'zh' | 'en'; copyToClipboard?: boolean }
+  ): Promise<{ ok: boolean; text: string; table: string; error?: string }> {
+    const rawBuf = this.resolveImageBuffer(dataUrl)
+    if (!rawBuf || rawBuf.length === 0) {
+      return { ok: false, text: '', table: '', error: '截图数据已失效或不可读' }
+    }
+    if (!this.deps.onRecognizeImage) {
+      return { ok: false, text: '', table: '', error: '当前环境暂不支持离线 OCR' }
+    }
+    const safeUrl = dataUrl.startsWith('data:image/')
+      ? dataUrl
+      : `data:image/png;base64,${rawBuf.toString('base64')}`
+    try {
+      const recognized = await this.deps.onRecognizeImage(safeUrl, options?.language ?? 'auto')
+      const text = (recognized.text || '').trim()
+      const table = (recognized.table || '').trim()
+      if (options?.copyToClipboard && text) {
+        await this.copyTextToClipboard(text)
+      }
+      return { ok: true, text, table }
+    } catch (err) {
+      return {
+        ok: false,
+        text: '',
+        table: '',
+        error: err instanceof Error ? err.message : '离线 OCR 识别失败'
+      }
+    }
+  }
+
+  async ocrPin(
+    id: string,
+    language: 'auto' | 'zh' | 'en' = 'auto'
+  ): Promise<{ ok: boolean; text: string; table: string; error?: string }> {
+    const entry = this.pins.get(id)
+    if (!entry) {
+      return { ok: false, text: '', table: '', error: '贴图已关闭' }
+    }
+    return this.ocrImageDataUrl(entry.dataUrl, { language, copyToClipboard: true })
+  }
+
+  openDataUrlInOcr(dataUrl: string): boolean {
+    if (!this.deps.onOpenInOcrTool) return false
+    const rawBuf = this.resolveImageBuffer(dataUrl)
+    if (!rawBuf || rawBuf.length === 0) return false
+    const safeUrl = dataUrl.startsWith('data:image/')
+      ? dataUrl
+      : `data:image/png;base64,${rawBuf.toString('base64')}`
+    return this.deps.onOpenInOcrTool(safeUrl)
+  }
+
+  openPinInOcr(id: string): boolean {
+    const entry = this.pins.get(id)
+    if (!entry) return false
+    return this.openDataUrlInOcr(entry.dataUrl)
   }
 
   async captureFromClipboard(): Promise<ScreenshotCaptureResult> {
@@ -2938,6 +3022,19 @@ export class ScreenshotService {
             }
           ]
         : []),
+      {
+        label: '提取文字 (OCR)',
+        accelerator: 'O',
+        click: () => {
+          if (!entry.win.isDestroyed()) {
+            entry.win.webContents.send('pin:trigger-ocr', id)
+          }
+        }
+      },
+      {
+        label: '在 OCR 工具中细调…',
+        click: () => this.openPinInOcr(id)
+      },
       {
         label: '在工作台标注编辑…',
         click: () => this.editPinInWorkbench(id)

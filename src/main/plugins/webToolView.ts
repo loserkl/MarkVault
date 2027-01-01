@@ -134,6 +134,10 @@ export class WebToolView {
   private readonly view: WebContentsView
   private readonly credentialBridge?: WebToolCredentialBridge
   private readonly onZoomChanged?: (factor: number) => void
+  private readonly isActiveFn: () => boolean
+  private readonly onStateChange?: (state: WebToolPageState) => void
+  private readonly onRequestNewTab?: (url: string) => void
+  private readonly onShortcutCommand?: (action: 'new-tab' | 'close-tab' | 'next-tab' | 'prev-tab') => void
   private state: WebToolPageState = { status: 'loading' }
   private zoomFactor = 1.0
   private showPage = false
@@ -172,12 +176,20 @@ export class WebToolView {
       credentialBridge?: WebToolCredentialBridge
       initialZoomFactor?: number
       onZoomChanged?: (factor: number) => void
+      isActive?: () => boolean
+      onStateChange?: (state: WebToolPageState) => void
+      onRequestNewTab?: (url: string) => void
+      onShortcutCommand?: (action: 'new-tab' | 'close-tab' | 'next-tab' | 'prev-tab') => void
     }
   ) {
     this.isLocalHtml = isLocalHtmlFileUrl(url)
     this.pluginId = options?.pluginId ?? ''
     this.credentialBridge = options?.credentialBridge
     this.onZoomChanged = options?.onZoomChanged
+    this.isActiveFn = options?.isActive ?? (() => true)
+    this.onStateChange = options?.onStateChange
+    this.onRequestNewTab = options?.onRequestNewTab
+    this.onShortcutCommand = options?.onShortcutCommand
     this.zoomFactor = clampWebToolZoom(options?.initialZoomFactor ?? 1.0)
     this.view = new WebContentsView({
       webPreferences: {
@@ -235,7 +247,9 @@ export class WebToolView {
       }
       if (isWebsiteUrl(targetUrl) && !postBody) {
         setImmediate(() => {
-          if (this.hasLiveWebContents()) this.loadWebsite(targetUrl)
+          if (!this.hasLiveWebContents()) return
+          if (this.onRequestNewTab) this.onRequestNewTab(targetUrl)
+          else this.loadWebsite(targetUrl)
         })
       }
       return { action: 'deny' }
@@ -378,6 +392,18 @@ export class WebToolView {
         return
       }
       if (mod && !input.alt) {
+        if (!this.isLocalHtml && this.onShortcutCommand) {
+          if (!input.shift && input.code === 'KeyT') {
+            event.preventDefault()
+            this.onShortcutCommand('new-tab')
+            return
+          }
+          if (!input.shift && input.code === 'KeyW') {
+            event.preventDefault()
+            this.onShortcutCommand('close-tab')
+            return
+          }
+        }
         if (input.code === 'Equal' || input.code === 'NumpadAdd' || input.key === '+') {
           event.preventDefault()
           this.stepZoom('in')
@@ -407,6 +433,11 @@ export class WebToolView {
           }
           return
         }
+      }
+      if (!this.isLocalHtml && this.onShortcutCommand && input.control && !input.meta && !input.alt && input.code === 'Tab') {
+        event.preventDefault()
+        this.onShortcutCommand(input.shift ? 'prev-tab' : 'next-tab')
+        return
       }
       if (!mod && input.alt && !input.shift) {
         if (input.code === 'ArrowLeft' && this.canGoBack()) {
@@ -546,14 +577,16 @@ export class WebToolView {
     return this.zoomFactor
   }
 
-  setZoomFactor(factor: number): number {
+  setZoomFactor(factor: number, options?: { notify?: boolean }): number {
     const next = clampWebToolZoom(factor)
     this.zoomFactor = next
     this.applyZoomFactor()
-    try {
-      this.onZoomChanged?.(next)
-    } catch {
-      // ignore
+    if (options?.notify !== false) {
+      try {
+        this.onZoomChanged?.(next)
+      } catch {
+        // ignore
+      }
     }
     this.updateState({
       ...this.state,
@@ -805,7 +838,7 @@ export class WebToolView {
   }
 
   private emitCredentialPrompt(prompt: WebToolCredentialPrompt | null): void {
-    if (this.destroyed || this.owner.isDestroyed()) return
+    if (this.destroyed || this.owner.isDestroyed() || !this.isActiveFn()) return
     this.owner.webContents.send('web-tool:credential-prompt', prompt)
   }
 
@@ -1023,12 +1056,12 @@ export class WebToolView {
   }
 
   private emitFindCommand(command: WebToolFindCommand): void {
-    if (this.destroyed || this.owner.isDestroyed()) return
+    if (this.destroyed || this.owner.isDestroyed() || !this.isActiveFn()) return
     this.owner.webContents.send('web-tool:find-command', command)
   }
 
   private emitContextAction(action: WebToolContextAction, focusOwner = false): void {
-    if (this.destroyed || this.owner.isDestroyed()) return
+    if (this.destroyed || this.owner.isDestroyed() || !this.isActiveFn()) return
     if (focusOwner) {
       try {
         this.owner.webContents.focus()
@@ -1214,8 +1247,16 @@ export class WebToolView {
     if (hasHttpLink) {
       if (template.length > 0) template.push({ type: 'separator' })
       if (!this.isLocalHtml) {
+        if (this.onRequestNewTab) {
+          template.push({
+            label: '在新标签页打开链接',
+            click: () => {
+              this.onRequestNewTab?.(linkUrl)
+            }
+          })
+        }
         template.push({
-          label: '在当前窗口打开链接',
+          label: '在当前标签打开链接',
           click: () => {
             this.loadWebsite(linkUrl)
           }
@@ -1899,10 +1940,19 @@ export class WebToolView {
     }
   }
 
+  getCurrentState(): WebToolPageState {
+    return {
+      ...this.state,
+      canGoBack: this.canGoBack(),
+      canGoForward: this.canGoForward(),
+      zoomFactor: this.zoomFactor
+    }
+  }
+
   private applyVisibility(): void {
     if (this.destroyed) return
     try {
-      this.view.setVisible(this.showPage && this.state.status === 'ready')
+      this.view.setVisible(this.isActiveFn() && this.showPage && this.state.status === 'ready')
     } catch {
       // ignore if view was torn down
     }
@@ -1918,6 +1968,9 @@ export class WebToolView {
     }
     this.state = enriched
     this.applyVisibility()
-    if (!this.owner.isDestroyed()) this.owner.webContents.send('web-tool:state', enriched)
+    this.onStateChange?.(enriched)
+    if (this.isActiveFn() && !this.owner.isDestroyed()) {
+      this.owner.webContents.send('web-tool:state', enriched)
+    }
   }
 }

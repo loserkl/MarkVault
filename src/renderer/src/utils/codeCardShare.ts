@@ -201,12 +201,20 @@ export async function copyCodeBlockAsPng(params: CopyCodeCardParams): Promise<bo
     ctx.fillText(displayLang.toUpperCase(), cursorX + langPillW / 2, outerPad + headerH / 2 + 0.5)
     cursorX += langPillW + 10
 
-    // Optional filename title
+    // Optional filename title (clamped to remaining header width so long paths never overflow)
     if (displayTitle) {
+      const titleMaxW = Math.max(40, outerPad + cardW - 18 - cursorX)
+      let safeTitle = displayTitle
       ctx.font = monoFont
       ctx.fillStyle = palette.titleText
       ctx.textAlign = 'left'
-      ctx.fillText(displayTitle, cursorX, outerPad + headerH / 2 + 0.5)
+      if (ctx.measureText(safeTitle).width > titleMaxW) {
+        while (safeTitle.length > 1 && ctx.measureText(`${safeTitle}…`).width > titleMaxW) {
+          safeTitle = safeTitle.slice(0, -1)
+        }
+        safeTitle = `${safeTitle}…`
+      }
+      ctx.fillText(safeTitle, cursorX, outerPad + headerH / 2 + 0.5, titleMaxW)
     }
 
     // Code lines + line numbers

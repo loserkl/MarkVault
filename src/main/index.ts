@@ -179,7 +179,12 @@ import { PluginStore } from './plugins/pluginStore'
 import { PluginScriptRunner } from './plugins/scriptRunner'
 import { ScreenshotService } from './plugins/screenshotService'
 import { PluginRuntimeRegistry } from './plugins/pluginRuntimeRegistry'
-import { defaultWindowSpec, STANDALONE_PLUGIN_WINDOW_SPECS, NON_PREWARM_PLUGIN_IDS } from './plugins/pluginWindowSpecs'
+import {
+  defaultWindowSpec,
+  STANDALONE_PLUGIN_WINDOW_SPECS,
+  NON_PREWARM_PLUGIN_IDS,
+  shouldDefaultMaximizeStandalonePlugin
+} from './plugins/pluginWindowSpecs'
 import { ClipboardHistoryService } from './plugins/clipboardHistoryService'
 import { nativeClipboardHooks } from './plugins/clipboardPrivacy'
 import { readSystemClipboardImage } from './plugins/clipboardImageIO'
@@ -195,7 +200,14 @@ import {
 } from '../shared/ai/aiPluginRuntime'
 import { PluginSdkBridgeService } from './plugins/pluginSdkBridgeService'
 import { LOCAL_WEB_SCHEME, resolveLocalHtmlTargetInput } from './plugins/localHtmlProtocol'
+import { isLocalHtmlFileUrl } from '../shared/localHtmlUrl'
 import { WebToolView } from './plugins/webToolView'
+import {
+  deriveWebToolTabLabel,
+  resolveNextActiveTabIdOnClose,
+  WEB_TOOL_MAX_TABS,
+  type WebToolTabSummary
+} from '../shared/webToolTabs'
 import { VaultDatabase } from './core/database'
 import { PluginWritebackCoordinator } from './core/pluginWriteback'
 import {
@@ -393,6 +405,7 @@ const offlineAppPreviewCache = new Map<string, string>()
 
 let mainWindow: BrowserWindow | null = null
 let hasCreatedMainWindowOnce = false
+let mainWindowNeedsInitialMaximize = false
 let widgetWindow: BrowserWindow | null = null
 let widgetContentPainted = false
 let widgetRevealed = false
@@ -910,7 +923,18 @@ interface StandalonePluginWindowEntry {
   revealFallbackTimer: ReturnType<typeof setTimeout> | null
   idleDestroyTimer: ReturnType<typeof setTimeout> | null
   webToolIdleTimer: ReturnType<typeof setTimeout> | null
+  pendingDefaultMaximize: boolean
+  repositioningMaximize: boolean
   webToolView?: WebToolView
+  webToolTabs?: Array<{
+    id: string
+    view: WebToolView
+    title: string
+    url: string
+    status: 'loading' | 'ready' | 'error'
+  }>
+  activeWebToolTabId?: string
+  webToolLastLayout?: { bounds: Electron.Rectangle; visible: boolean } | null
 }
 
 const MAX_STANDALONE_PLUGIN_WINDOWS = 3
@@ -1213,6 +1237,14 @@ function resolveStandalonePluginLabel(pluginId: string): string {
 }
 
 const preferredPluginWindowSizes = new Map<string, { width: number; height: number }>()
+const preferredPluginWindowMaximized = new Map<string, boolean>()
+
+function resolveInitialPluginMaximized(pluginId: string): boolean {
+  if (!pluginId || pluginId === WARM_STANDBY_PLUGIN_ID) return false
+  const preferred = preferredPluginWindowMaximized.get(pluginId)
+  if (preferred !== undefined) return preferred
+  return shouldDefaultMaximizeStandalonePlugin(pluginId, pluginStore?.getPluginManifest(pluginId))
+}
 
 function getStandalonePluginMinSize(pluginId: string) {
   return STANDALONE_PLUGIN_WINDOW_SPECS[pluginId]?.minSize ?? defaultWindowSpec.minSize
@@ -1605,7 +1637,8 @@ function tuckBuriedStandalonePluginWindow(entry: StandalonePluginWindowEntry): v
   entry.pendingInitialText = null
   entry.pendingInvocationContext = null
   entry.pendingHandoff = null
-  entry.webToolView?.setLayout(null, false)
+  entry.webToolLastLayout = null
+  hideAllEntryWebToolTabs(entry)
   scheduleHiddenWebToolRelease(entry)
   if (!entry.win.webContents.isDestroyed()) {
     entry.win.webContents.send('plugin-window:visibility', false, entry.revealRevision)
@@ -1632,6 +1665,9 @@ function showStandalonePluginWindowOnActiveSpace(
   cancelPendingExternalActivateMac()
   beginStandalonePluginTransitionGuard()
 
+  let shouldMaximize = entry.pendingDefaultMaximize
+  entry.pendingDefaultMaximize = false
+
   if (entry.win.isMinimized()) {
     entry.win.restore()
   }
@@ -1652,9 +1688,20 @@ function showStandalonePluginWindowOnActiveSpace(
       currentBounds.width > workArea.width ||
       currentBounds.height > workArea.height
     ) {
+      const wasMaximized = entry.win.isMaximized()
+      if (wasMaximized) {
+        shouldMaximize = true
+        entry.repositioningMaximize = true
+        entry.win.unmaximize()
+        entry.repositioningMaximize = false
+      }
+      const restoreSize = wasMaximized
+        ? preferredPluginWindowSizes.get(entry.pluginId) ??
+          (STANDALONE_PLUGIN_WINDOW_SPECS[entry.pluginId] ?? defaultWindowSpec).defaultSize
+        : currentBounds
       const { minWidth, minHeight, ...bounds } = fitWindowToWorkArea(
         workArea,
-        currentBounds,
+        restoreSize,
         getStandalonePluginMinSize(entry.pluginId),
         48
       )
@@ -1709,21 +1756,43 @@ function showStandalonePluginWindowOnActiveSpace(
     entry.win.setAlwaysOnTop(true, 'floating')
   }
 
-  restoreWindowOpacityForReveal(entry.win)
   if (process.platform === 'win32') {
+    if (shouldMaximize && !entry.win.isMaximized()) {
+      entry.repositioningMaximize = true
+      entry.win.maximize()
+      entry.repositioningMaximize = false
+    }
     focusWindowReliablyWin32(entry.win, () => entry.pinned)
+    if (shouldMaximize && !entry.win.isMaximized()) {
+      entry.repositioningMaximize = true
+      entry.win.maximize()
+      entry.repositioningMaximize = false
+    }
   } else {
     if (entry.win.isMinimized()) {
       entry.win.restore()
     }
     // Show the target window BEFORE activating NSApp so macOS always has a visible keyable window
     // on the current Space and never raises mainWindow or switches Spaces.
-    entry.win.show()
+    if (shouldMaximize && !entry.win.isMaximized()) {
+      suppressWindowOpacityForIsolation(entry.win)
+      entry.win.show()
+      entry.repositioningMaximize = true
+      entry.win.maximize()
+      entry.repositioningMaximize = false
+      restoreWindowOpacityForReveal(entry.win)
+    } else {
+      restoreWindowOpacityForReveal(entry.win)
+      entry.win.show()
+    }
     if (plan.stealAppFocus && process.platform === 'darwin') {
       app.focus({ steal: true })
     }
     entry.win.moveTop()
     entry.win.focus()
+  }
+  if (shouldMaximize && !entry.win.isDestroyed() && !entry.win.webContents.isDestroyed()) {
+    entry.win.webContents.send('plugin-window:maximized-changed', entry.win.isMaximized())
   }
   if (entry.pluginId === 'builtin.clipboard-history' && !entry.win.webContents.isDestroyed()) {
     entry.win.webContents.focus()
@@ -1861,15 +1930,59 @@ function publishRunningWebTools(): void {
   sendToAllWindows('web-tool:running-changed', ids)
 }
 
+function summarizeEntryWebToolTabs(entry: StandalonePluginWindowEntry): WebToolTabSummary[] {
+  const list = entry.webToolTabs ?? []
+  const activeId = entry.activeWebToolTabId ?? list[0]?.id ?? ''
+  const fallbackName = pluginStore?.getPluginManifest(entry.pluginId)?.name ?? '网页'
+  return list.map((tab) => ({
+    id: tab.id,
+    title: deriveWebToolTabLabel(tab.title, tab.url, fallbackName),
+    url: tab.url,
+    status: tab.status,
+    active: tab.id === activeId
+  }))
+}
+
+function publishEntryWebToolTabs(entry: StandalonePluginWindowEntry): WebToolTabSummary[] {
+  const tabs = summarizeEntryWebToolTabs(entry)
+  if (!entry.win.isDestroyed()) {
+    entry.win.webContents.send('web-tool:tabs', tabs)
+  }
+  return tabs
+}
+
+function hideAllEntryWebToolTabs(entry: StandalonePluginWindowEntry): void {
+  const list = entry.webToolTabs
+  if (list && list.length > 0) {
+    for (const tab of list) tab.view.setLayout(null, false)
+    return
+  }
+  entry.webToolView?.setLayout(null, false)
+}
+
 function destroyEntryWebToolView(entry: StandalonePluginWindowEntry): boolean {
   clearWebToolIdleTimer(entry)
-  if (!entry.webToolView) {
-    return false
+  const list = entry.webToolTabs
+  let destroyedAny = false
+  if (list && list.length > 0) {
+    for (const tab of list) {
+      tab.view.destroy()
+    }
+    entry.webToolTabs = undefined
+    entry.activeWebToolTabId = undefined
+    entry.webToolView = undefined
+    entry.webToolLastLayout = null
+    destroyedAny = true
+  } else if (entry.webToolView) {
+    entry.webToolView.destroy()
+    entry.webToolView = undefined
+    entry.webToolLastLayout = null
+    destroyedAny = true
   }
-  entry.webToolView.destroy()
-  entry.webToolView = undefined
-  publishRunningWebTools()
-  return true
+  if (destroyedAny) {
+    publishRunningWebTools()
+  }
+  return destroyedAny
 }
 
 function scheduleHiddenWebToolRelease(entry: StandalonePluginWindowEntry): void {
@@ -2002,7 +2115,8 @@ function hideStandalonePluginWindow(
   entry.pendingInitialText = null
   entry.pendingInvocationContext = null
   entry.pendingHandoff = null
-  entry.webToolView?.setLayout(null, false)
+  entry.webToolLastLayout = null
+  hideAllEntryWebToolTabs(entry)
   scheduleHiddenWebToolRelease(entry)
   win.webContents.send('plugin-window:visibility', false, entry.revealRevision)
   win.webContents.setBackgroundThrottling(true)
@@ -2402,7 +2516,9 @@ function createStandalonePluginEntry(
     revealed: false,
     revealFallbackTimer: null,
     idleDestroyTimer: null,
-    webToolIdleTimer: null
+    webToolIdleTimer: null,
+    pendingDefaultMaximize: !isStandby && resolveInitialPluginMaximized(pluginId),
+    repositioningMaximize: false
   }
   standalonePluginWindows.set(pluginId, entry)
 
@@ -2465,10 +2581,18 @@ function createStandalonePluginEntry(
     }
   })
   win.on('maximize', () => {
-    if (!win.isDestroyed()) win.webContents.send('plugin-window:maximized-changed', true)
+    if (win.isDestroyed()) return
+    if (!entry.repositioningMaximize && entry.revealed && entry.pluginId !== WARM_STANDBY_PLUGIN_ID) {
+      preferredPluginWindowMaximized.set(entry.pluginId, true)
+    }
+    win.webContents.send('plugin-window:maximized-changed', true)
   })
   win.on('unmaximize', () => {
-    if (!win.isDestroyed()) win.webContents.send('plugin-window:maximized-changed', false)
+    if (win.isDestroyed()) return
+    if (!entry.repositioningMaximize && entry.revealed && entry.pluginId !== WARM_STANDBY_PLUGIN_ID) {
+      preferredPluginWindowMaximized.set(entry.pluginId, false)
+    }
+    win.webContents.send('plugin-window:maximized-changed', false)
   })
   win.on('close', (event) => {
     if (isQuitting) return
@@ -2810,7 +2934,10 @@ function teardownPluginRuntime(pluginId: string, reason: 'disable' | 'uninstall'
     screenshotService?.destroyWarmCaptureWindow()
     screenshotService?.closeAllPins()
   }
-  if (reason === 'uninstall') preferredPluginWindowSizes.delete(windowId)
+  if (reason === 'uninstall') {
+    preferredPluginWindowSizes.delete(windowId)
+    preferredPluginWindowMaximized.delete(windowId)
+  }
   const cleanup = reason === 'uninstall'
     ? pluginRuntimeRegistry.notifyUninstalled(pluginId)
     : pluginRuntimeRegistry.notifyDisabled(pluginId)
@@ -2830,11 +2957,11 @@ function publishPluginCatalogChange(): void {
   const plugins = pluginStore.listPlugins()
   globalShortcutManager?.refreshPluginBindings(plugins)
   for (const entry of standalonePluginWindows.values()) {
-    if (!entry.webToolView) continue
+    if (!entry.webToolView && !(entry.webToolTabs && entry.webToolTabs.length > 0)) continue
     const plugin = plugins.find(({ manifest }) => manifest.id === entry.pluginId)
-    if (plugin?.enabled && plugin.manifest.webUrl === entry.webToolView.url) continue
-    entry.webToolView.destroy()
-    entry.webToolView = undefined
+    const rootUrl = entry.webToolTabs?.[0]?.view.url ?? entry.webToolView?.url
+    if (plugin?.enabled && plugin.manifest.webUrl === rootUrl) continue
+    destroyEntryWebToolView(entry)
     if (entry.hidden) {
       destroyStandalonePluginWindow(entry, { silent: true })
     }
@@ -2995,6 +3122,7 @@ function openStandalonePluginWindow(
     const { minWidth, minHeight, ...bounds } = computeStandalonePluginBounds(pluginId)
     standby.win.setMinimumSize(minWidth, minHeight)
     standby.win.setBounds(bounds, false)
+    standby.pendingDefaultMaximize = resolveInitialPluginMaximized(pluginId)
     standby.win.setTitle(`${standby.label} — MarkVault`)
     standby.win.webContents.setBackgroundThrottling(false)
     // Before get-init-state, leave all one-shot input on the entry. The renderer
@@ -3220,7 +3348,8 @@ function ensureMainWindow(
     mainWindowIntentionalRevealAt = Date.now()
     const prevMainFocusedAt = lastMainWindowFocusedAt
     if (plan.needsFocusBringToFront) {
-      restoreWindowOpacityForReveal(mainWindow)
+      const needsInitMax = mainWindowNeedsInitialMaximize
+      if (needsInitMax) mainWindowNeedsInitialMaximize = false
       if (process.platform === 'darwin') {
         if (plan.showHiddenApp && app.isHidden()) {
           for (const entry of Array.from(standalonePluginWindows.values())) {
@@ -3245,12 +3374,22 @@ function ensureMainWindow(
         app.focus({ steal: true })
       }
       if (process.platform === 'win32') {
+        if (needsInitMax && !mainWindow.isMaximized()) mainWindow.maximize()
         focusWindowReliablyWin32(mainWindow, () => false)
+        if (needsInitMax && !mainWindow.isMaximized()) mainWindow.maximize()
       } else {
         if (mainWindow.isMinimized()) {
           mainWindow.restore()
         }
-        mainWindow.show()
+        if (needsInitMax && !mainWindow.isMaximized()) {
+          suppressWindowOpacityForIsolation(mainWindow)
+          mainWindow.show()
+          mainWindow.maximize()
+          restoreWindowOpacityForReveal(mainWindow)
+        } else {
+          restoreWindowOpacityForReveal(mainWindow)
+          mainWindow.show()
+        }
         mainWindow.moveTop()
         mainWindow.focus()
         if (process.platform === 'darwin') {
@@ -7901,6 +8040,7 @@ function buildAppMenu(): void {
 function createWindow(): void {
   const isProcessResume = hasCreatedMainWindowOnce
   hasCreatedMainWindowOnce = true
+  mainWindowNeedsInitialMaximize = true
   const isMac = process.platform === 'darwin'
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
   const bounds = fitWindowToWorkArea(display.workArea, { width: 1360, height: 860 }, { width: 720, height: 560 })
@@ -7946,9 +8086,18 @@ function createWindow(): void {
     })()
 
   mainWindow.once('ready-to-show', () => {
-    if (startHiddenAtBoot) return
-    mainWindow?.show()
-    mainWindow?.focus()
+    if (startHiddenAtBoot || !mainWindow || mainWindow.isDestroyed()) return
+    mainWindowNeedsInitialMaximize = false
+    if (process.platform === 'darwin') {
+      suppressWindowOpacityForIsolation(mainWindow)
+      mainWindow.show()
+      if (!mainWindow.isMaximized()) mainWindow.maximize()
+      restoreWindowOpacityForReveal(mainWindow)
+    } else {
+      if (!mainWindow.isMaximized()) mainWindow.maximize()
+      mainWindow.show()
+    }
+    mainWindow.focus()
   })
 
   mainWindow.on('focus', () => {
@@ -8004,6 +8153,7 @@ function createWindow(): void {
     }
   })
   mainWindow.on('closed', () => {
+    mainWindowNeedsInitialMaximize = false
     screenshotService?.clearSubscribersForWebContents(mainWcId)
     clearClipboardSubscribersForWebContents(mainWcId)
     pluginWriteback.setActiveTarget(null, activeDb?.paths.root ?? null)
@@ -9333,7 +9483,8 @@ function registerIpcHandlers(): void {
     async (
       _e,
       targetFolderId: string | null,
-      hintedPaths?: string[]
+      hintedPaths?: string[],
+      explicit?: boolean
     ): Promise<import('../shared/types').ClipboardFileImportResult> => {
       const initialDb = requireDb()
       const validHinted = Array.isArray(hintedPaths)
@@ -9342,7 +9493,15 @@ function registerIpcHandlers(): void {
 
       let candidatePaths = validHinted
       if (candidatePaths.length === 0) {
-        if (!(await hasClipboardFileCandidate(clipboard))) {
+        const hasCandidate = await hasClipboardFileCandidate(clipboard)
+        let shouldProbeDirect = hasCandidate || explicit === true
+        if (!shouldProbeDirect) {
+          // Electron's clipboard.has()/read() can miss bare NSURL file references on macOS;
+          // probe directly only when clipboard text is absent or a short single line so normal text pastes stay fast.
+          const clipText = typeof clipboard.readText === 'function' ? await Promise.resolve(clipboard.readText()).catch(() => '') : ''
+          shouldProbeDirect = !clipText || (!/[\r\n]/.test(clipText) && clipText.length <= 260)
+        }
+        if (!shouldProbeDirect) {
           return { status: 'no-files' }
         }
         const readPaths = await readFilePathsFromClipboard()
@@ -9377,13 +9536,19 @@ function registerIpcHandlers(): void {
     async (
       e,
       noteId: string,
-      format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv',
-      options?: { mermaidImages?: Record<string, string> }
+      format: 'md' | 'md_zip' | 'docx' | 'html' | 'encrypted_html' | 'pdf' | 'txt' | 'csv',
+      options?: { mermaidImages?: Record<string, string>; password?: string; passwordHint?: string }
     ) => {
       const initialDb = requireDb()
       assertNoteUnlocked(initialDb, noteId)
       const note = initialDb.getNote(noteId)
       if (!note) throw new Error('笔记不存在')
+      if (format === 'encrypted_html') {
+        const pwd = typeof options?.password === 'string' ? options.password : ''
+        if (pwd.length < 4 || pwd.length > 256) {
+          throw new Error('加密口令长度须在 4 至 256 个字符之间')
+        }
+      }
       const baseName = sanitizeFileName(note.title || 'untitled')
 
       const extMap = {
@@ -9391,6 +9556,7 @@ function registerIpcHandlers(): void {
         md_zip: { ext: 'zip', label: 'Markdown 打包 (含图片)' },
         docx: { ext: 'docx', label: 'Word 文档' },
         html: { ext: 'html', label: '单文件 HTML' },
+        encrypted_html: { ext: 'html', label: '加密单文件 HTML' },
         pdf: { ext: 'pdf', label: 'PDF 文档' },
         txt: { ext: 'txt', label: '纯文本文件' },
         csv: { ext: 'csv', label: 'Excel 表格 (CSV)' }
@@ -9399,7 +9565,7 @@ function registerIpcHandlers(): void {
 
       const res = await showSaveDialogSafe(e.sender, {
         title: `导出为 ${meta.label}`,
-        defaultPath: `${baseName}.${meta.ext}`,
+        defaultPath: format === 'encrypted_html' ? `${baseName}-加密.html` : `${baseName}.${meta.ext}`,
         filters: [{ name: meta.label, extensions: [meta.ext] }]
       })
       if (res.canceled || !res.filePath) return null
@@ -9410,7 +9576,7 @@ function registerIpcHandlers(): void {
       const freshNote = db.getNote(noteId)
       if (!freshNote) throw new Error('笔记不存在')
       const mermaidImages =
-        format === 'md' || format === 'md_zip' || format === 'docx' || format === 'html' || format === 'pdf'
+        format === 'md' || format === 'md_zip' || format === 'docx' || format === 'html' || format === 'encrypted_html' || format === 'pdf'
           ? await resolveExportMermaidPngMap([freshNote.contentMd], options?.mermaidImages)
           : undefined
       const rasterizeImageToPng = (buf: Buffer): Buffer | null => {
@@ -9450,6 +9616,13 @@ function registerIpcHandlers(): void {
           mermaidImages
         })
         assetCount = htmlStats.assetCount
+      } else if (format === 'encrypted_html') {
+        const encStats = converter.exportNoteToEncryptedHtmlFile(db, noteId, res.filePath, {
+          mermaidImages,
+          password: String(options?.password ?? ''),
+          hint: typeof options?.passwordHint === 'string' ? options.passwordHint : undefined
+        })
+        assetCount = encStats.assetCount
       } else if (format === 'pdf') {
         const { html, assetCount: pdfAssets } = converter.renderNoteToStandaloneHtml(db, noteId, {
           mermaidImages
@@ -13084,6 +13257,152 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     hideStandalonePluginWindow(entry)
     return true
   })
+  const switchEntryWebToolTab = (entry: StandalonePluginWindowEntry, tabId: string): WebToolTabSummary[] => {
+    const list = entry.webToolTabs ?? []
+    const target = list.find((t) => t.id === tabId)
+    if (!target) return summarizeEntryWebToolTabs(entry)
+    entry.activeWebToolTabId = target.id
+    entry.webToolView = target.view
+    const layout = entry.webToolLastLayout
+    for (const tab of list) {
+      if (tab.id === target.id) {
+        tab.view.setLayout(layout && !entry.hidden ? layout.bounds : null, Boolean(layout?.visible && !entry.hidden))
+      } else {
+        tab.view.setLayout(null, false)
+      }
+    }
+    if (!entry.win.isDestroyed()) {
+      entry.win.webContents.send('web-tool:state', target.view.getCurrentState())
+    }
+    return publishEntryWebToolTabs(entry)
+  }
+
+  const closeEntryWebToolTab = (entry: StandalonePluginWindowEntry, tabId: string): WebToolTabSummary[] => {
+    const list = entry.webToolTabs ?? []
+    const targetIdx = list.findIndex((t) => t.id === tabId)
+    if (targetIdx < 0) return summarizeEntryWebToolTabs(entry)
+    if (list.length <= 1) {
+      // Closing the last tab closes/hides the standalone window just like before.
+      setImmediate(() => {
+        if (!entry.win.isDestroyed()) closeStandalonePluginWindow(entry)
+      })
+      return summarizeEntryWebToolTabs(entry)
+    }
+    const nextActiveId = resolveNextActiveTabIdOnClose(list, tabId, entry.activeWebToolTabId ?? list[0].id)
+    const [removed] = list.splice(targetIdx, 1)
+    removed.view.destroy()
+    entry.webToolTabs = list
+    if (nextActiveId) {
+      return switchEntryWebToolTab(entry, nextActiveId)
+    }
+    return publishEntryWebToolTabs(entry)
+  }
+
+  const createEntryWebToolTab = (
+    entry: StandalonePluginWindowEntry,
+    rawUrl?: string
+  ): { ok: boolean; tabId?: string; tabs: WebToolTabSummary[]; error?: string } => {
+    const manifest = pluginStore.getPluginManifest(entry.pluginId)
+    if (!pluginStore.isPluginEnabled(entry.pluginId) || manifest?.kind !== 'web-tool' || !manifest.webUrl) {
+      return { ok: false, tabs: summarizeEntryWebToolTabs(entry), error: '网页工具不可用' }
+    }
+    const list = (entry.webToolTabs ??= [])
+    if (isLocalHtmlFileUrl(manifest.webUrl) && list.length >= 1) {
+      return {
+        ok: false,
+        tabs: summarizeEntryWebToolTabs(entry),
+        error: '本地 HTML 工具仅支持单标签页'
+      }
+    }
+    if (list.length >= WEB_TOOL_MAX_TABS) {
+      return {
+        ok: false,
+        tabs: summarizeEntryWebToolTabs(entry),
+        error: `单窗口最多同时打开 ${WEB_TOOL_MAX_TABS} 个标签页`
+      }
+    }
+    const targetUrl =
+      typeof rawUrl === 'string' && /^https?:\/\//i.test(rawUrl.trim()) ? rawUrl.trim() : manifest.webUrl
+    const tabId = randomUUID()
+    const tabRecord: {
+      id: string
+      view: WebToolView
+      title: string
+      url: string
+      status: 'loading' | 'ready' | 'error'
+    } = {
+      id: tabId,
+      view: null as unknown as WebToolView,
+      title: '',
+      url: targetUrl,
+      status: 'loading'
+    }
+    const applyZoomAcrossTabs = (factor: number) => {
+      configStore.setWebToolZoomFactor(entry.pluginId, factor)
+      for (const peer of entry.webToolTabs ?? []) {
+        if (peer.id !== tabId) {
+          peer.view.setZoomFactor(factor, { notify: false })
+        }
+      }
+    }
+    try {
+      tabRecord.view = new WebToolView(entry.win, targetUrl, {
+        pluginId: entry.pluginId,
+        initialZoomFactor: configStore.getWebToolZoomFactor(entry.pluginId),
+        onZoomChanged: applyZoomAcrossTabs,
+        isActive: () => entry.activeWebToolTabId === tabId,
+        onStateChange: (nextState) => {
+          tabRecord.title = nextState.title ?? tabRecord.title
+          tabRecord.url = nextState.url ?? tabRecord.url
+          tabRecord.status = nextState.status
+          publishEntryWebToolTabs(entry)
+        },
+        onRequestNewTab: (nextUrl) => {
+          const created = createEntryWebToolTab(entry, nextUrl)
+          if (!created.ok) {
+            tabRecord.view.navigateTo(nextUrl)
+          }
+        },
+        onShortcutCommand: (action) => {
+          if (action === 'new-tab') {
+            void createEntryWebToolTab(entry)
+          } else if (action === 'close-tab') {
+            closeEntryWebToolTab(entry, entry.activeWebToolTabId ?? tabId)
+          } else if (action === 'next-tab' || action === 'prev-tab') {
+            const curList = entry.webToolTabs ?? []
+            if (curList.length <= 1) return
+            const curIdx = Math.max(0, curList.findIndex((t) => t.id === entry.activeWebToolTabId))
+            const delta = action === 'next-tab' ? 1 : -1
+            const next = curList[(curIdx + delta + curList.length) % curList.length]
+            if (next) switchEntryWebToolTab(entry, next.id)
+          }
+        },
+        credentialBridge: {
+          findAutoFill: (pluginId, origin) =>
+            configStore.findAutoFillWebToolCredential(pluginId, origin),
+          hasMatching: (pluginId, origin, username, password) =>
+            configStore.hasMatchingWebToolCredential(pluginId, origin, username, password),
+          save: (input) => {
+            configStore.upsertWebToolCredential(input)
+            return true
+          }
+        }
+      })
+    } catch (error) {
+      console.warn('[WebTool] Failed to create the browser view:', error)
+      return {
+        ok: false,
+        tabs: summarizeEntryWebToolTabs(entry),
+        error: '无法创建网页视图'
+      }
+    }
+    attachStandalonePluginInputShortcuts(entry, tabRecord.view.webContents)
+    list.push(tabRecord)
+    const tabs = switchEntryWebToolTab(entry, tabId)
+    publishRunningWebTools()
+    return { ok: true, tabId, tabs }
+  }
+
   ipcMain.on('web-tool:layout', (e, bounds: Electron.Rectangle | null, visible: boolean) => {
     if (!isAppRenderer(e)) {
       return
@@ -13093,7 +13412,8 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       return
     }
     if (!bounds || entry.hidden) {
-      entry.webToolView?.setLayout(null, false)
+      entry.webToolLastLayout = null
+      hideAllEntryWebToolTabs(entry)
       if (entry.hidden) {
         scheduleHiddenWebToolRelease(entry)
       }
@@ -13103,38 +13423,46 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       return
     }
     clearWebToolIdleTimer(entry)
+    entry.webToolLastLayout = { bounds, visible: visible === true }
     if (!entry.webToolView) {
-      const manifest = pluginStore.getPluginManifest(entry.pluginId)
-      if (!pluginStore.isPluginEnabled(entry.pluginId) || manifest?.kind !== 'web-tool' || !manifest.webUrl) {
+      const created = createEntryWebToolTab(entry)
+      if (!created.ok) {
+        e.sender.send('web-tool:state', { status: 'error', message: created.error || '无法创建网页视图' })
         return
       }
-      try {
-        entry.webToolView = new WebToolView(entry.win, manifest.webUrl, {
-          pluginId: entry.pluginId,
-          initialZoomFactor: configStore.getWebToolZoomFactor(entry.pluginId),
-          onZoomChanged: (factor) => {
-            configStore.setWebToolZoomFactor(entry.pluginId, factor)
-          },
-          credentialBridge: {
-            findAutoFill: (pluginId, origin) =>
-              configStore.findAutoFillWebToolCredential(pluginId, origin),
-            hasMatching: (pluginId, origin, username, password) =>
-              configStore.hasMatchingWebToolCredential(pluginId, origin, username, password),
-            save: (input) => {
-              configStore.upsertWebToolCredential(input)
-              return true
-            }
-          }
-        })
-      } catch (error) {
-        console.warn('[WebTool] Failed to create the browser view:', error)
-        e.sender.send('web-tool:state', { status: 'error', message: '无法创建网页视图' })
-        return
-      }
-      attachStandalonePluginInputShortcuts(entry, entry.webToolView.webContents)
-      publishRunningWebTools()
     }
-    entry.webToolView.setLayout(bounds, visible === true)
+    const activeId = entry.activeWebToolTabId
+    const list = entry.webToolTabs
+    if (list && list.length > 0 && activeId) {
+      for (const tab of list) {
+        if (tab.id === activeId) {
+          tab.view.setLayout(bounds, visible === true)
+        } else {
+          tab.view.setLayout(null, false)
+        }
+      }
+    } else {
+      entry.webToolView?.setLayout(bounds, visible === true)
+    }
+  })
+  handle('web-tool:list-tabs', (e) => {
+    const entry = findStandalonePluginEntryBySender(e.sender)
+    return entry ? summarizeEntryWebToolTabs(entry) : []
+  })
+  handle('web-tool:create-tab', (e, rawUrl?: string) => {
+    const entry = findStandalonePluginEntryBySender(e.sender)
+    if (!entry) return { ok: false, tabs: [], error: '网页窗口不可用' }
+    return createEntryWebToolTab(entry, rawUrl)
+  })
+  handle('web-tool:switch-tab', (e, tabId: string) => {
+    const entry = findStandalonePluginEntryBySender(e.sender)
+    if (!entry) return []
+    return switchEntryWebToolTab(entry, String(tabId ?? ''))
+  })
+  handle('web-tool:close-tab', (e, tabId: string) => {
+    const entry = findStandalonePluginEntryBySender(e.sender)
+    if (!entry) return []
+    return closeEntryWebToolTab(entry, String(tabId ?? ''))
   })
   handle('web-tool:reload', (e) => {
     const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
@@ -13418,7 +13746,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       noteAvailability: getPluginNoteAvailability(),
       isMac: process.platform === 'darwin',
       visible: !entry.hidden,
-      maximized: !entry.win.isDestroyed() && entry.win.isMaximized(),
+      maximized: !entry.win.isDestroyed() && (entry.win.isMaximized() || entry.pendingDefaultMaximize),
       pinned: entry.pinned,
       revealRevision: entry.revealRevision
     }
@@ -13610,6 +13938,19 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
   )
   handle('pin:focus', (_e, id: string) => requireScreenshot().focusPin(id))
   handle('pin:copy', (_e, id: string) => requireScreenshot().copyPinToClipboard(id))
+  handle('pin:ocr', (_e, id: string, language?: 'auto' | 'zh' | 'en') =>
+    requireScreenshot().ocrPin(id, language === 'zh' || language === 'en' ? language : 'auto')
+  )
+  handle('pin:open-in-ocr', (_e, id: string) => requireScreenshot().openPinInOcr(id))
+  handle('screenshot:ocr-image', (_e, dataUrl: string, language?: 'auto' | 'zh' | 'en') =>
+    requireScreenshot().ocrImageDataUrl(dataUrl, {
+      language: language === 'zh' || language === 'en' ? language : 'auto',
+      copyToClipboard: true
+    })
+  )
+  handle('screenshot:open-image-in-ocr', (_e, dataUrl: string) =>
+    requireScreenshot().openDataUrlInOcr(dataUrl)
+  )
   handle('pin:save', (_e, id: string) => requireScreenshot().savePinAsPng(id))
   handle('pin:insert-to-note', (_e, id: string) => requireScreenshot().insertPinToActiveNote(id))
   handle('screenshot:insert-data-url', (_e, dataUrl: string, requestId?: string) =>
@@ -13863,6 +14204,43 @@ app.whenReady().then(async () => {
     },
     onCopiedImage: (dataUrl) => {
       clipboardHistoryService?.recordImageDataUrl(dataUrl)
+    },
+    onRecognizeImage: async (dataUrl, language = 'auto') => {
+      const { recognizeWorkbenchImage } = await import('./plugins/workbenchService')
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(new Error('OCR 识别超时')), 45_000)
+      try {
+        return await recognizeWorkbenchImage(
+          dataUrl,
+          language,
+          app.getAppPath(),
+          app.isPackaged ? process.resourcesPath : null,
+          controller.signal
+        )
+      } finally {
+        clearTimeout(timer)
+      }
+    },
+    onOpenInOcrTool: (dataUrl) => {
+      if (!pluginStore?.isPluginEnabled('builtin.ocr-tool')) {
+        return false
+      }
+      return openStandalonePluginWindow('builtin.ocr-tool', {
+        handoff: {
+          kind: 'ocr-image-data',
+          id: randomUUID(),
+          createdAt: Date.now(),
+          sourcePluginId: 'builtin.screenshot-pin',
+          dataUrl
+        }
+      })
+    },
+    copyTextToClipboard: async (text) => {
+      if (!text) return false
+      const runCopy = () => writeSystemClipboardText(text)
+      return clipboardHistoryService
+        ? clipboardHistoryService.runWithClipboardWriteLock(runCopy)
+        : runCopy()
     },
     onNotify: (title, body) => {
       deliverNotification({

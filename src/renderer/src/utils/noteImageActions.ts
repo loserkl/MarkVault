@@ -78,11 +78,19 @@ export async function copyNoteImageToClipboard(src: string): Promise<boolean> {
 }
 
 export async function ocrNoteImageOffline(src: string): Promise<string> {
-  if (typeof window === 'undefined' || typeof window.api?.workbenchOcr !== 'function') {
+  if (typeof window === 'undefined') {
+    throw new Error('当前环境暂不支持本地离线 OCR')
+  }
+  const hasAiOcr = typeof window.api?.recognizeAiImage === 'function'
+  const hasWorkbenchOcr = typeof window.api?.workbenchOcr === 'function'
+  if (!hasAiOcr && !hasWorkbenchOcr) {
     throw new Error('当前环境暂不支持本地离线 OCR')
   }
   const dataUrl = await loadImageToPngDataUrl(src)
-  const response = await window.api.workbenchOcr(dataUrl, 'auto')
+  // Main workspace must use `ai:ocr` because `workbench:ocr` is restricted to the standalone OCR plugin window.
+  const response = hasAiOcr
+    ? await window.api.recognizeAiImage(dataUrl)
+    : await window.api.workbenchOcr(dataUrl, 'auto')
   const text = formatOcrTextForNote(response)
   if (text) {
     await copyTextToClipboard(text).catch(() => false)

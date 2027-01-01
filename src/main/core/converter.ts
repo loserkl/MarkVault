@@ -55,7 +55,9 @@ import {
 } from 'docx'
 import type { ImportResult, Note } from '../../shared/types'
 import { VaultDatabase } from './database'
+import { buildEncryptedStandaloneHtml } from './encryptedHtml'
 import { networkGuard } from './networkGuard'
+import { resolveWindowsPowerShellPath } from './winPowerShell'
 import {
   type ImportDedupSession,
   type ImportSourceFormat,
@@ -1075,7 +1077,7 @@ async function convertLegacyDocToDocx(docFilePath: string): Promise<{ tmpDocx: s
           '} finally { $word.Quit(0) }'
         ].join('\n')
         const encodedScript = Buffer.from(psScript, 'utf16le').toString('base64')
-        await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodedScript], {
+        await execFileAsync(resolveWindowsPowerShellPath(), ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodedScript], {
           timeout: 45000,
           windowsHide: true,
           env: {
@@ -2429,47 +2431,16 @@ export interface HtmlExportOptions {
   mermaidImages?: ReadonlyMap<string, Buffer>
 }
 
-export function renderNoteToStandaloneHtml(
-  db: VaultDatabase,
-  noteId: string,
-  options?: HtmlExportOptions
-): { html: string; title: string; assetCount: number } {
-  const note = db.getNote(noteId)
-  if (!note) throw new Error('笔记不存在')
+export interface StandaloneHtmlParts {
+  title: string
+  escapedTitle: string
+  metaHtml: string
+  bodyHtml: string
+  styleCss: string
+  assetCount: number
+}
 
-  const inlinedAssets = new Set<string>()
-  const md = createMarkdownRenderer({
-    mermaidImages: options?.mermaidImages,
-    onMermaidRendered: (key) => inlinedAssets.add(key)
-  })
-  const preparedMd = preprocessMarkdownImagesForRender(note.contentMd)
-  const rawHtml = transformExportCallouts(md.render(preparedMd))
-  const renderedBody = sanitizeNoteHtml(rawHtml, {
-    resolveImageSrc(src) {
-      if (/^https?:\/\//i.test(src)) return src
-      if (/^data:/i.test(src)) return src
-      const resolved = resolveVaultOrInlineImageData(db, src)
-      if (resolved) {
-        if (resolved.relPath) inlinedAssets.add(resolved.relPath)
-        return `data:${resolved.mime};base64,${resolved.buffer.toString('base64')}`
-      }
-      return null
-    }
-  }).replace(/<img\b([^>]*?)\s+loading=(?:"lazy"|'lazy')([^>]*)>/gi, '<img$1$2>')
-
-  const escapedTitle = note.title
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-
-  const html = `<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: http: https:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
-  <title>${escapedTitle}</title>
-  <style>
+const STANDALONE_HTML_STYLE_CSS = `
     * { box-sizing: border-box; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
@@ -2648,17 +2619,76 @@ export function renderNoteToStandaloneHtml(
       img, pre, table, blockquote, .md-callout, .mv-mermaid-diagram, details { break-inside: avoid; }
       h1, h2, h3, h4, h5, h6 { break-after: avoid; }
     }
-  </style>
+`
+
+export function renderNoteToHtmlParts(
+  db: VaultDatabase,
+  noteId: string,
+  options?: HtmlExportOptions
+): StandaloneHtmlParts {
+  const note = db.getNote(noteId)
+  if (!note) throw new Error('笔记不存在')
+
+  const inlinedAssets = new Set<string>()
+  const md = createMarkdownRenderer({
+    mermaidImages: options?.mermaidImages,
+    onMermaidRendered: (key) => inlinedAssets.add(key)
+  })
+  const preparedMd = preprocessMarkdownImagesForRender(note.contentMd)
+  const rawHtml = transformExportCallouts(md.render(preparedMd))
+  const bodyHtml = sanitizeNoteHtml(rawHtml, {
+    resolveImageSrc(src) {
+      if (/^https?:\/\//i.test(src)) return src
+      if (/^data:/i.test(src)) return src
+      const resolved = resolveVaultOrInlineImageData(db, src)
+      if (resolved) {
+        if (resolved.relPath) inlinedAssets.add(resolved.relPath)
+        return `data:${resolved.mime};base64,${resolved.buffer.toString('base64')}`
+      }
+      return null
+    }
+  }).replace(/<img\b([^>]*?)\s+loading=(?:"lazy"|'lazy')([^>]*)>/gi, '<img$1$2>')
+
+  const escapedTitle = note.title
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+  const metaHtml = `<div class="doc-meta" data-mv-export-meta="true">
+    <strong>${escapedTitle}</strong> · 更新于 ${new Date(note.updatedAt).toLocaleString('zh-CN')}
+  </div>`
+
+  return {
+    title: note.title,
+    escapedTitle,
+    metaHtml,
+    bodyHtml,
+    styleCss: STANDALONE_HTML_STYLE_CSS,
+    assetCount: inlinedAssets.size
+  }
+}
+
+export function renderNoteToStandaloneHtml(
+  db: VaultDatabase,
+  noteId: string,
+  options?: HtmlExportOptions
+): { html: string; title: string; assetCount: number } {
+  const parts = renderNoteToHtmlParts(db, noteId, options)
+  const html = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: http: https:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
+  <title>${parts.escapedTitle}</title>
+  <style>${parts.styleCss}  </style>
 </head>
 <body>
-  <div class="doc-meta" data-mv-export-meta="true">
-    <strong>${escapedTitle}</strong> · 更新于 ${new Date(note.updatedAt).toLocaleString('zh-CN')}
-  </div>
-  ${renderedBody}
+  ${parts.metaHtml}
+  ${parts.bodyHtml}
 </body>
 </html>`
 
-  return { html, title: note.title, assetCount: inlinedAssets.size }
+  return { html, title: parts.title, assetCount: parts.assetCount }
 }
 
 export function exportNoteToHtmlFile(
@@ -2671,6 +2701,27 @@ export function exportNoteToHtmlFile(
   fs.mkdirSync(path.dirname(outputPath), { recursive: true })
   fs.writeFileSync(outputPath, html, 'utf8')
   return { assetCount }
+}
+
+export function exportNoteToEncryptedHtmlFile(
+  db: VaultDatabase,
+  noteId: string,
+  outputPath: string,
+  options: HtmlExportOptions & { password: string; hint?: string }
+): { assetCount: number } {
+  const parts = renderNoteToHtmlParts(db, noteId, options)
+  const html = buildEncryptedStandaloneHtml(
+    {
+      title: parts.title,
+      metaHtml: parts.metaHtml,
+      bodyHtml: parts.bodyHtml,
+      styleCss: parts.styleCss
+    },
+    { password: options.password, hint: options.hint }
+  )
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true })
+  fs.writeFileSync(outputPath, html, 'utf8')
+  return { assetCount: parts.assetCount }
 }
 
 export interface DocxExportOptions {

@@ -51,9 +51,13 @@ import { buildFolderHierarchy, getFolderAncestorIds } from '../utils/folders'
 import {
   buildSortedFolderOrderGroups,
   buildVisibleTreeItems,
+  computeReorderedSiblingIds,
   computeSwappedSiblingIds,
   getSiblingMoveBounds,
+  resolveDropPosition,
   resolveTreeKeyAction,
+  type DropPosition,
+  type FolderDropPosition,
   type TreeNavCursor
 } from '../utils/treeNav'
 import { SearchEnterGuard } from '../utils/searchCommitGuard'
@@ -180,13 +184,67 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const [renamingNoteId, setRenamingNoteId] = useState<string | null>(null)
     const [renameNoteText, setRenameNoteText] = useState('')
     const renameNoteSubmittingRef = useRef(false)
-    const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null)
-    const [dragOverRoot, setDragOverRoot] = useState(false)
+    type SidebarDropTarget =
+      | { kind: 'folder'; id: string; position: FolderDropPosition }
+      | { kind: 'note'; id: string; position: DropPosition }
+      | { kind: 'root' }
+    const [dropTarget, setDropTarget] = useState<SidebarDropTarget | null>(null)
+    const [draggingItemIds, setDraggingItemIds] = useState<ReadonlySet<string>>(() => new Set())
     const draggingFolderIdRef = useRef<string | null>(null)
+    const draggingNoteIdsRef = useRef<string[]>([])
     const dragExpandTimer = useRef<number | null>(null)
     const dragFolder = useRef<string | null>(null)
-    const clearDrag = useCallback(() => { if (dragExpandTimer.current !== null) window.clearTimeout(dragExpandTimer.current); dragExpandTimer.current = null; dragFolder.current = null; draggingFolderIdRef.current = null; setDragOverFolderId(null); setDragOverRoot(false) }, [])
-    useEffect(() => { window.addEventListener('dragend', clearDrag); return () => { window.removeEventListener('dragend', clearDrag); if (dragExpandTimer.current !== null) window.clearTimeout(dragExpandTimer.current) } }, [clearDrag])
+    const cancelDragExpand = useCallback(() => {
+      if (dragExpandTimer.current !== null) {
+        window.clearTimeout(dragExpandTimer.current)
+        dragExpandTimer.current = null
+      }
+      dragFolder.current = null
+    }, [])
+    const setDropTargetIfChanged = useCallback((next: SidebarDropTarget | null) => {
+      setDropTarget((prev) => {
+        if (prev === next) return prev
+        if (!prev || !next || prev.kind !== next.kind) return next
+        if (prev.kind === 'root' && next.kind === 'root') return prev
+        if (
+          prev.kind !== 'root' &&
+          next.kind !== 'root' &&
+          prev.id === next.id &&
+          prev.position === next.position
+        ) {
+          return prev
+        }
+        return next
+      })
+    }, [])
+    const clearDropTargetFor = useCallback(
+      (match?: { kind: 'folder' | 'note'; id: string } | { kind: 'root' }) => {
+        setDropTarget((prev) => {
+          if (!prev) return prev
+          if (!match) return null
+          if (match.kind === 'root') return prev.kind === 'root' ? null : prev
+          return prev.kind === match.kind && prev.id === match.id ? null : prev
+        })
+        if (!match || match.kind === 'folder') {
+          if (!match || dragFolder.current === match.id) cancelDragExpand()
+        }
+      },
+      [cancelDragExpand]
+    )
+    const clearDragState = useCallback(() => {
+      cancelDragExpand()
+      draggingFolderIdRef.current = null
+      draggingNoteIdsRef.current = []
+      setDropTarget(null)
+      setDraggingItemIds((prev) => (prev.size === 0 ? prev : new Set()))
+    }, [cancelDragExpand])
+    useEffect(() => {
+      window.addEventListener('dragend', clearDragState)
+      return () => {
+        window.removeEventListener('dragend', clearDragState)
+        if (dragExpandTimer.current !== null) window.clearTimeout(dragExpandTimer.current)
+      }
+    }, [clearDragState])
 
     const [ctxMenu, setCtxMenu] = useState<{ note: NoteSummary; x: number; y: number } | null>(null)
     const [folderCtxMenu, setFolderCtxMenu] = useState<{
@@ -639,6 +697,15 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       setKeyboardFolderId(null)
     }, [selection])
 
+    // When the active note changes from outside the folder tree (tabs, search, backlinks),
+    // clear any stale keyboardFolderId so Cmd/Ctrl+C never copies the wrong old folder.
+    useEffect(() => {
+      if (!selectedNoteId) return
+      const activeEl = document.activeElement
+      if (activeEl instanceof Element && activeEl.closest('[data-folder-id]')) return
+      setKeyboardFolderId(null)
+    }, [selectedNoteId])
+
     const runCopyFiles = async (ids: string[]) => {
       if (!ids.length || !onCopyNoteFiles || batchLock.current) return
       batchLock.current = true
@@ -669,6 +736,15 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     }
 
     const selectRow = (event: React.MouseEvent, id: string) => {
+      // Clear stale non-editable DOM selections (e.g. from editor prose) so Cmd/Ctrl+C copies the note file.
+      const domSel = window.getSelection?.()
+      if (domSel && !domSel.isCollapsed) {
+        const anchor = domSel.anchorNode
+        const anchorEl = anchor instanceof Element ? anchor : anchor?.parentElement
+        if (!anchorEl?.closest('input, textarea, [contenteditable="true"]')) {
+          domSel.removeAllRanges()
+        }
+      }
       scrollAreaRef.current?.focus({ preventScroll: true })
       setKeyboardFolderId(null)
       setKeyboardNoteId(id)
@@ -682,29 +758,139 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       }
     }
 
-    const handleFolderDrop = async (e: React.DragEvent, folderId: string | null) => {
+    const resolveDraggedNoteIds = (e: React.DragEvent): string[] => {
+      if (draggingNoteIdsRef.current.length > 0) return draggingNoteIdsRef.current
+      const rawList = e.dataTransfer.getData('application/x-markvault-notes')
+      if (rawList) {
+        try {
+          const parsed = JSON.parse(rawList)
+          if (Array.isArray(parsed)) {
+            const ids = parsed.filter((id): id is string => typeof id === 'string' && id.length > 0)
+            if (ids.length > 0) return ids
+          }
+        } catch {
+          // ignore malformed drag payload
+        }
+      }
+      const single = e.dataTransfer.getData('application/x-markvault-note')
+      return single ? [single] : []
+    }
+
+    const getNoteFolderKey = (folderId: string | null): string | null =>
+      folderId && folderIdSet.has(folderId) ? folderId : null
+
+    const getFolderParentKey = (parentId: string | null): string | null =>
+      parentId && folderIdSet.has(parentId) ? parentId : null
+
+    const handleFolderDragOver = (e: React.DragEvent<HTMLDivElement>, folder: Folder) => {
+      const draggedFolderId = draggingFolderIdRef.current
+      if (draggedFolderId) {
+        // Reject self and descendant drops cleanly without calling preventDefault.
+        if (
+          draggedFolderId === folder.id ||
+          getFolderAncestorIds(folders, folder.id).includes(draggedFolderId)
+        ) {
+          cancelDragExpand()
+          clearDropTargetFor({ kind: 'folder', id: folder.id })
+          return
+        }
+        const rect = e.currentTarget.getBoundingClientRect()
+        const rawPos = resolveDropPosition(e.clientY - rect.top, rect.height, Boolean(onMoveFolder))
+        const pos: FolderDropPosition = !onReorderFolders && rawPos !== 'inside' ? 'inside' : rawPos
+        if (pos !== 'inside') {
+          const draggedFolder = folders.find((f) => f.id === draggedFolderId)
+          const sameParent =
+            draggedFolder &&
+            getFolderParentKey(draggedFolder.parentId) === getFolderParentKey(folder.parentId)
+          if (
+            sameParent &&
+            computeReorderedSiblingIds(getFolderSiblings(folder), [draggedFolderId], folder.id, pos) === null
+          ) {
+            e.preventDefault()
+            e.stopPropagation()
+            cancelDragExpand()
+            clearDropTargetFor({ kind: 'folder', id: folder.id })
+            return
+          }
+          e.preventDefault()
+          e.stopPropagation()
+          e.dataTransfer.dropEffect = 'move'
+          cancelDragExpand()
+          setDropTargetIfChanged({ kind: 'folder', id: folder.id, position: pos })
+          return
+        }
+      }
       e.preventDefault()
       e.stopPropagation()
-      clearDrag()
-      const draggedFolderId = e.dataTransfer.getData('application/x-markvault-folder')
+      setDropTargetIfChanged({ kind: 'folder', id: folder.id, position: 'inside' })
+      if (dragFolder.current !== folder.id) {
+        cancelDragExpand()
+        dragFolder.current = folder.id
+        dragExpandTimer.current = window.setTimeout(() => expandFolder(folder.id), 600)
+      }
+    }
+
+    const handleFolderDrop = async (
+      e: React.DragEvent,
+      folderId: string | null,
+      explicitPosition?: FolderDropPosition
+    ) => {
+      e.preventDefault()
+      e.stopPropagation()
+      const draggedFolderId =
+        draggingFolderIdRef.current || e.dataTransfer.getData('application/x-markvault-folder')
+      const draggedNoteIds = resolveDraggedNoteIds(e)
+      const primaryNoteId = draggedNoteIds[0] || e.dataTransfer.getData('application/x-markvault-note')
+      const files = Array.from(e.dataTransfer.files)
+      const effectivePosition: FolderDropPosition =
+        explicitPosition ??
+        (dropTarget?.kind === 'folder' && dropTarget.id === folderId ? dropTarget.position : 'inside')
+      clearDragState()
+
       if (draggedFolderId) {
+        if (folderId && effectivePosition !== 'inside') {
+          const targetFolder = folders.find((f) => f.id === folderId)
+          const draggedFolder = folders.find((f) => f.id === draggedFolderId)
+          if (
+            !targetFolder ||
+            !draggedFolder ||
+            draggedFolderId === folderId ||
+            getFolderAncestorIds(folders, targetFolder.id).includes(draggedFolderId)
+          ) {
+            return
+          }
+          const targetParentId = getFolderParentKey(targetFolder.parentId)
+          const ordered = computeReorderedSiblingIds(
+            getFolderSiblings(targetFolder),
+            [draggedFolderId],
+            targetFolder.id,
+            effectivePosition
+          )
+          if (getFolderParentKey(draggedFolder.parentId) !== targetParentId) {
+            if (!onMoveFolder) return
+            await onMoveFolder(draggedFolderId, targetParentId)
+            if (ordered && onReorderFolders) await onReorderFolders(ordered)
+            if (targetParentId) expandFolder(targetParentId)
+          } else if (ordered && onReorderFolders) {
+            await onReorderFolders(ordered)
+          }
+          return
+        }
         if (onMoveFolder && draggedFolderId !== folderId) {
           await onMoveFolder(draggedFolderId, folderId)
           if (folderId) expandFolder(folderId)
         }
         return
       }
-      const draggedNoteId = e.dataTransfer.getData('application/x-markvault-note')
-      if (draggedNoteId) {
-        if (selectedRows.length > 1 && multiSelection.ids.has(draggedNoteId)) {
+      if (primaryNoteId) {
+        if (selectedRows.length > 1 && multiSelection.ids.has(primaryNoteId)) {
           await runBatch({ type: 'move', folderId })
         } else {
-          await onMoveNoteToFolder(draggedNoteId, folderId)
+          await onMoveNoteToFolder(primaryNoteId, folderId)
         }
         if (folderId) expandFolder(folderId)
         return
       }
-      const files = Array.from(e.dataTransfer.files)
       const paths = files.map((f) => window.api.getPathForFile(f)).filter(Boolean)
       if (paths.length > 0) {
         await onDropFilesToFolder(paths, folderId)
@@ -712,8 +898,171 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       }
     }
 
+    const canReorderFlatNotes =
+      !isTreeView &&
+      Boolean(onReorderNotes) &&
+      !isTrashView &&
+      displaySelection.type !== 'conflicts' &&
+      !displayFilter.trim() &&
+      effectiveQuickFilter === 'all'
+
+    const handleNoteDragOver = (e: React.DragEvent<HTMLDivElement>, targetNote: NoteSummary) => {
+      if (draggingFolderIdRef.current) return
+      const draggedIds = draggingNoteIdsRef.current
+      if (draggedIds.length === 0 || draggedIds.includes(targetNote.id)) return
+      if (!(isTreeView ? Boolean(onReorderNotes) : canReorderFlatNotes)) return
+
+      const notesById = new Map(notes.map((n) => [n.id, n]))
+      const targetFolderId = getNoteFolderKey(targetNote.folderId)
+      const allSameFolder =
+        !isTreeView ||
+        draggedIds.every((id) => {
+          const item = notesById.get(id)
+          return item ? getNoteFolderKey(item.folderId) === targetFolderId : false
+        })
+      const hasPinnedMismatch = draggedIds.some((id) => {
+        const item = notesById.get(id)
+        return item ? item.isPinned !== targetNote.isPinned : true
+      })
+      if (allSameFolder && hasPinnedMismatch) return
+
+      const rect = e.currentTarget.getBoundingClientRect()
+      const pos = resolveDropPosition(e.clientY - rect.top, rect.height, false) as DropPosition
+      const siblings = isTreeView
+        ? getNoteSiblings(targetNote)
+        : visibleOrderedNotes.filter((n) => n.isPinned === targetNote.isPinned)
+      if (allSameFolder && computeReorderedSiblingIds(siblings, draggedIds, targetNote.id, pos) === null) {
+        e.preventDefault()
+        e.stopPropagation()
+        clearDropTargetFor({ kind: 'note', id: targetNote.id })
+        return
+      }
+      e.preventDefault()
+      e.stopPropagation()
+      e.dataTransfer.dropEffect = 'move'
+      setDropTargetIfChanged({ kind: 'note', id: targetNote.id, position: pos })
+    }
+
+    const handleNoteDrop = async (e: React.DragEvent<HTMLDivElement>, targetNote: NoteSummary) => {
+      if (draggingFolderIdRef.current) return
+      const draggedIds = resolveDraggedNoteIds(e)
+      if (draggedIds.length === 0 || draggedIds.includes(targetNote.id)) return
+      if (!(isTreeView ? Boolean(onReorderNotes) : canReorderFlatNotes)) return
+
+      e.preventDefault()
+      e.stopPropagation()
+      const rect = e.currentTarget.getBoundingClientRect()
+      const pos = resolveDropPosition(e.clientY - rect.top, rect.height, false) as DropPosition
+      clearDragState()
+
+      const notesById = new Map(notes.map((n) => [n.id, n]))
+      if (isTreeView) {
+        const targetFolderId = getNoteFolderKey(targetNote.folderId)
+        const notesToMove = draggedIds
+          .map((id) => notesById.get(id))
+          .filter((item): item is NoteSummary => Boolean(item && getNoteFolderKey(item.folderId) !== targetFolderId))
+        if (notesToMove.length > 0) {
+          if (notesToMove.length > 1) {
+            await runBatch({ type: 'move', folderId: targetFolderId }, notesToMove)
+          } else {
+            await onMoveNoteToFolder(notesToMove[0].id, targetFolderId)
+          }
+          if (targetFolderId) expandFolder(targetFolderId)
+        }
+        const reorderableIds = draggedIds.filter((id) => notesById.get(id)?.isPinned === targetNote.isPinned)
+        if (reorderableIds.length > 0 && onReorderNotes) {
+          const ordered = computeReorderedSiblingIds(
+            getNoteSiblings(targetNote),
+            reorderableIds,
+            targetNote.id,
+            pos
+          )
+          if (ordered) await onReorderNotes(ordered)
+        }
+        return
+      }
+
+      if (draggedIds.some((id) => notesById.get(id)?.isPinned !== targetNote.isPinned)) return
+      const ordered = computeReorderedSiblingIds(
+        visibleOrderedNotes.filter((n) => n.isPinned === targetNote.isPinned),
+        draggedIds,
+        targetNote.id,
+        pos
+      )
+      if (ordered && onReorderNotes) await onReorderNotes(ordered)
+    }
+
+    const copyLockRef = useRef(false)
+    const lastCopyTriggerAtRef = useRef(0)
     const pasteImportLockRef = useRef(false)
     const lastPasteTriggerAtRef = useRef(0)
+    const pendingPasteFallbackTimerRef = useRef<number | null>(null)
+    useEffect(
+      () => () => {
+        if (pendingPasteFallbackTimerRef.current !== null) {
+          window.clearTimeout(pendingPasteFallbackTimerRef.current)
+          pendingPasteFallbackTimerRef.current = null
+        }
+      },
+      []
+    )
+
+    const hasLocalTextSelection = useCallback((): boolean => {
+      const sel = window.getSelection?.()
+      if (!sel || sel.isCollapsed || !sel.toString()) return false
+      const anchor = sel.anchorNode
+      const anchorEl = anchor instanceof Element ? anchor : anchor?.parentElement
+      // Only let selections inside the sidebar browser suppress copying note/folder files.
+      return Boolean(anchorEl && browserRef.current?.contains(anchorEl))
+    }, [])
+
+    const triggerCopySelection = useCallback(
+      (targetEl: Element | null): boolean => {
+        if (isTrashView || hasLocalTextSelection()) return false
+        const now = Date.now()
+        if (copyLockRef.current || now - lastCopyTriggerAtRef.current < 350) return false
+        const focusedNoteId = targetEl?.closest('[data-note-id]')?.getAttribute('data-note-id') ?? null
+        const focusedFolderId = targetEl?.closest('[data-folder-id]')?.getAttribute('data-folder-id') ?? null
+        const runLocked = (fn: () => Promise<void>) => {
+          copyLockRef.current = true
+          lastCopyTriggerAtRef.current = now
+          void fn().finally(() => {
+            copyLockRef.current = false
+          })
+        }
+        if (selectedRows.length > 1 && onCopyNoteFiles && (!focusedNoteId || multiSelection.ids.has(focusedNoteId))) {
+          const ids = selectedRows.map((note) => note.id)
+          runLocked(() => runCopyFiles(ids))
+          return true
+        }
+        const copyFolderId = focusedFolderId ?? (focusedNoteId ? null : keyboardFolderId)
+        if (copyFolderId && onCopyFolderFiles) {
+          runLocked(() => onCopyFolderFiles(copyFolderId))
+          return true
+        }
+        const activeId = focusedNoteId ?? keyboardNoteId ?? selectedNoteId
+        if (activeId && (visibleIds.includes(activeId) || notes.some((n) => n.id === activeId))) {
+          runLocked(() => onCopyNoteFile(activeId))
+          return true
+        }
+        return false
+      },
+      [
+        hasLocalTextSelection,
+        isTrashView,
+        keyboardFolderId,
+        keyboardNoteId,
+        multiSelection.ids,
+        notes,
+        onCopyFolderFiles,
+        onCopyNoteFile,
+        onCopyNoteFiles,
+        runCopyFiles,
+        selectedNoteId,
+        selectedRows,
+        visibleIds
+      ]
+    )
 
     const resolvePasteTargetFolderId = useCallback(
       (targetEl: Element | null): string | null => {
@@ -773,8 +1122,24 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         .filter((p): p is string => Boolean(p))
     }, [])
 
+    const handleListCopy = useCallback(
+      (event: React.ClipboardEvent<HTMLElement>) => {
+        if (event.defaultPrevented || isTrashView) return
+        const targetEl = event.target instanceof Element ? event.target : null
+        if (targetEl?.closest('input, textarea, [contenteditable="true"]')) return
+        if (triggerCopySelection(targetEl)) {
+          event.preventDefault()
+        }
+      },
+      [isTrashView, triggerCopySelection]
+    )
+
     const handleListPaste = useCallback(
       (event: React.ClipboardEvent<HTMLElement>) => {
+        if (pendingPasteFallbackTimerRef.current !== null) {
+          window.clearTimeout(pendingPasteFallbackTimerRef.current)
+          pendingPasteFallbackTimerRef.current = null
+        }
         if (event.defaultPrevented || isTrashView || displaySelection.type === 'conflicts') return
         const targetEl = event.target instanceof Element ? event.target : null
         if (targetEl?.closest('input, textarea, [contenteditable="true"], .cm-editor, .ProseMirror')) {
@@ -787,14 +1152,17 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       [displaySelection.type, extractClipboardFilePaths, isTrashView, triggerPasteImport]
     )
 
-    // Allow Cmd/Ctrl+V when user selected a folder, switched to Finder/Explorer to copy .md,
+    // Allow Cmd/Ctrl+V when the user switched to Finder/Explorer to copy .md files
     // and returned to MarkVault with document.body focused (never interferes with editors/inputs/modals).
     useEffect(() => {
       if (!visible || !onPasteFilesToFolder || isTrashView || displaySelection.type === 'conflicts') {
         return
       }
-      if (!keyboardFolderId && displaySelection.type !== 'folder') return
       const onWindowPaste = (event: ClipboardEvent) => {
+        if (pendingPasteFallbackTimerRef.current !== null) {
+          window.clearTimeout(pendingPasteFallbackTimerRef.current)
+          pendingPasteFallbackTimerRef.current = null
+        }
         if (event.defaultPrevented) return
         const activeEl = document.activeElement
         if (activeEl && activeEl !== document.body && activeEl !== document.documentElement) {
@@ -811,7 +1179,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       displaySelection.type,
       extractClipboardFilePaths,
       isTrashView,
-      keyboardFolderId,
       onPasteFilesToFolder,
       triggerPasteImport,
       visible
@@ -849,8 +1216,16 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         }
       }
       if (isPasteShortcut && onPasteFilesToFolder) {
-        event.preventDefault()
-        void triggerPasteImport(targetEl)
+        // Do NOT preventDefault synchronously so Chromium still fires the native `paste` event
+        // carrying `clipboardData.files`; fall back cleanly if no paste event arrives within 40ms.
+        if (pendingPasteFallbackTimerRef.current !== null) {
+          window.clearTimeout(pendingPasteFallbackTimerRef.current)
+        }
+        const targetSnapshot = targetEl
+        pendingPasteFallbackTimerRef.current = window.setTimeout(() => {
+          pendingPasteFallbackTimerRef.current = null
+          void triggerPasteImport(targetSnapshot)
+        }, 40)
         return
       }
       if (!isTrashView && mod && key === 'a') {
@@ -872,26 +1247,10 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         return
       }
       if (isCopyShortcut) {
-        if (window.getSelection()?.toString()) return
-        const focusedNoteId = targetEl?.closest('[data-note-id]')?.getAttribute('data-note-id') ?? null
-        const focusedFolderId = targetEl?.closest('[data-folder-id]')?.getAttribute('data-folder-id') ?? null
-        if (selectedRows.length > 1 && onCopyNoteFiles && (!focusedNoteId || multiSelection.ids.has(focusedNoteId))) {
+        if (triggerCopySelection(targetEl)) {
           event.preventDefault()
-          void runCopyFiles(selectedRows.map((note) => note.id))
-          return
         }
-        const copyFolderId = focusedFolderId ?? (focusedNoteId ? null : keyboardFolderId)
-        if (copyFolderId && onCopyFolderFiles) {
-          event.preventDefault()
-          void onCopyFolderFiles(copyFolderId)
-          return
-        }
-        const activeId = focusedNoteId ?? keyboardNoteId ?? selectedNoteId
-        if (activeId && visibleIds.includes(activeId)) {
-          event.preventDefault()
-          void onCopyNoteFile(activeId)
-          return
-        }
+        return
       }
       if (key === 'escape' && multiSelection.ids.size) {
         event.preventDefault()
@@ -994,6 +1353,9 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         selectedRows.length >= 2 && multiSelection.ids.has(noteId)
           ? selectedRows.map((r) => r.id)
           : [noteId]
+      draggingFolderIdRef.current = null
+      draggingNoteIdsRef.current = draggedIds
+      setDraggingItemIds(new Set(draggedIds))
       event.dataTransfer.setData('application/x-markvault-notes', JSON.stringify(draggedIds))
       event.dataTransfer.effectAllowed = 'copyMove'
       if (selectedRows.length < 2 || !multiSelection.ids.has(noteId)) return
@@ -1007,6 +1369,8 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
     const startFolderDrag = (event: React.DragEvent, folder: Folder) => {
       draggingFolderIdRef.current = folder.id
+      draggingNoteIdsRef.current = []
+      setDraggingItemIds(new Set([folder.id]))
       event.dataTransfer.setData('application/x-markvault-folder', folder.id)
       event.dataTransfer.effectAllowed = 'move'
     }
@@ -1072,9 +1436,19 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           data-selected={isRowSelected}
           data-multi-selected={multiSelection.ids.has(note.id) || undefined}
           data-menu-open={ctxMenu?.note.id === note.id || undefined}
+          data-dragging={draggingItemIds.has(note.id) || undefined}
+          data-drop={dropTarget?.kind === 'note' && dropTarget.id === note.id ? dropTarget.position : undefined}
           title={`${note.title || '无标题笔记'}${isTrashView ? '（右键恢复或删除）' : '（右键更多 · 可拖动）'}`}
           draggable={!isTrashView}
           onDragStart={(event) => startNoteDrag(event, note.id)}
+          onDragEnd={clearDragState}
+          onDragOver={(event) => handleNoteDragOver(event, note)}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              clearDropTargetFor({ kind: 'note', id: note.id })
+            }
+          }}
+          onDrop={(event) => void handleNoteDrop(event, note)}
           onClick={(event) => selectRow(event, note.id)}
           onDoubleClick={() => onFocusEditor()}
           onContextMenu={(e) => {
@@ -1150,7 +1524,9 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             const folderNotes = notesByFolder.get(folder.id) ?? []
             const totalCount = subtreeNoteCounts.get(folder.id) ?? 0
             const isExp = expandedFolders[folder.id] ?? true
-            const isDragTarget = dragOverFolderId === folder.id
+            const folderDropPosition =
+              dropTarget?.kind === 'folder' && dropTarget.id === folder.id ? dropTarget.position : null
+            const isDragTarget = folderDropPosition === 'inside'
             const isEmptyFolder =
               subFolders.length === 0 &&
               folderNotes.length === 0 &&
@@ -1192,31 +1568,28 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   <div
                     data-folder-id={folder.id}
                     data-kb-cursor={keyboardFolderId === folder.id || undefined}
-                    draggable={Boolean(onMoveFolder)}
+                    data-dragging={draggingItemIds.has(folder.id) || undefined}
+                    data-drop={
+                      folderDropPosition === 'before' || folderDropPosition === 'after'
+                        ? folderDropPosition
+                        : undefined
+                    }
+                    draggable={Boolean(onMoveFolder || onReorderFolders)}
                     onDragStart={(e) => startFolderDrag(e, folder)}
+                    onDragEnd={clearDragState}
                     onContextMenu={(e) => {
                       e.preventDefault()
                       e.stopPropagation()
                       setFolderCtxMenu({ folder, x: e.clientX, y: e.clientY })
                     }}
-                    onDragOver={(e) => {
-                      if (draggingFolderIdRef.current === folder.id) return
-                      e.preventDefault()
-                      setDragOverFolderId(folder.id)
-                      setDragOverRoot(false)
-                      if (dragFolder.current !== folder.id) {
-                        if (dragExpandTimer.current !== null) window.clearTimeout(dragExpandTimer.current)
-                        dragFolder.current = folder.id
-                        dragExpandTimer.current = window.setTimeout(() => expandFolder(folder.id), 600)
-                      }
-                    }}
+                    onDragOver={(e) => handleFolderDragOver(e, folder)}
                     onDragLeave={(e) => {
                       if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                        clearDrag()
+                        clearDropTargetFor({ kind: 'folder', id: folder.id })
                       }
                     }}
-                    onDrop={(e) => void handleFolderDrop(e, folder.id)}
-                    className={`group relative grid min-h-[var(--mv-row-h)] grid-cols-[minmax(0,1fr)_auto] rounded-md text-footnote select-none transition-colors duration-[var(--mv-dur-fast)] ${
+                    onDrop={(e) => void handleFolderDrop(e, folder.id, folderDropPosition ?? undefined)}
+                    className={`mv-sidebar-folder group relative grid min-h-[var(--mv-row-h)] grid-cols-[minmax(0,1fr)_auto] rounded-md text-footnote select-none transition-colors duration-[var(--mv-dur-fast)] ${
                       isDragTarget
                         ? 'bg-accent-soft outline outline-1 outline-dashed outline-accent text-primary'
                         : keyboardFolderId === folder.id
@@ -1226,7 +1599,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   >
                     <button data-composite-row data-folder-toggle
                       type="button"
-                      title={folder.name}
+                      title={`${folder.name}（右键更多 · 可拖动排序或移动）`}
                       aria-label={folder.name}
                       aria-expanded={isExp}
                       onFocus={() => setFolderCursor(folder.id)}
@@ -1237,6 +1610,14 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                         setFolderCtxMenu({ folder, x: bounds.left, y: bounds.bottom })
                       }}
                       onClick={() => {
+                        const domSel = window.getSelection?.()
+                        if (domSel && !domSel.isCollapsed) {
+                          const anchor = domSel.anchorNode
+                          const anchorEl = anchor instanceof Element ? anchor : anchor?.parentElement
+                          if (!anchorEl?.closest('input, textarea, [contenteditable="true"]')) {
+                            domSel.removeAllRanges()
+                          }
+                        }
                         setKbNav(false)
                         scrollAreaRef.current?.focus({ preventScroll: true })
                         setFolderCursor(folder.id)
@@ -1378,6 +1759,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     return (
         <section
           ref={browserRef}
+          onCopy={handleListCopy}
           onPaste={handleListPaste}
           data-narrow={isNarrowList ? 'true' : 'false'}
           data-compact={isCompactList ? 'true' : 'false'}
@@ -1642,18 +2024,18 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                     data-root-section
                     onDragOver={(e) => {
                       e.preventDefault()
-                      setDragOverFolderId(null)
-                      setDragOverRoot(true)
+                      cancelDragExpand()
+                      setDropTargetIfChanged({ kind: 'root' })
                     }}
                     onDragLeave={(e) => {
                       if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                        setDragOverRoot(false)
+                        clearDropTargetFor({ kind: 'root' })
                       }
                     }}
-                    onDrop={(e) => void handleFolderDrop(e, null)}
+                    onDrop={(e) => void handleFolderDrop(e, null, 'inside')}
                     className={`rounded-lg transition-colors ${
                       rootFolders.length > 0 ? 'mt-2.5 pt-2 border-t border-separator' : ''
-                    } ${dragOverRoot ? 'bg-accent-soft/70 ring-1 ring-accent/50' : ''}`}
+                    } ${dropTarget?.kind === 'root' ? 'bg-accent-soft/70 ring-1 ring-accent/50' : ''}`}
                   >
                     {rootFolders.length > 0 && (
                       <div
@@ -1734,8 +2116,18 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                             data-selected={isRowSelected}
                             data-multi-selected={multiSelection.ids.has(note.id) || undefined}
                             data-menu-open={ctxMenu?.note.id === note.id || undefined}
+                            data-dragging={draggingItemIds.has(note.id) || undefined}
+                            data-drop={dropTarget?.kind === 'note' && dropTarget.id === note.id ? dropTarget.position : undefined}
                             draggable={!isTrashView}
                             onDragStart={(event) => startNoteDrag(event, note.id)}
+                            onDragEnd={clearDragState}
+                            onDragOver={(event) => handleNoteDragOver(event, note)}
+                            onDragLeave={(event) => {
+                              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                                clearDropTargetFor({ kind: 'note', id: note.id })
+                              }
+                            }}
+                            onDrop={(event) => void handleNoteDrop(event, note)}
                             onClick={(event) => selectRow(event, note.id)}
                             onDoubleClick={() => onFocusEditor()}
                             onContextMenu={(e) => {

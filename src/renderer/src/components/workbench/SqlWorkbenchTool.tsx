@@ -148,6 +148,7 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
   const [wrap, setWrap] = useState(true)
   const [error, setError] = useState('')
   const consumedHandoffIdRef = useRef<string | null>(null)
+  const consumedInitialTextRef = useRef<string | null>(null)
 
   useEffect(() => {
     const handoff = tool.handoff
@@ -167,6 +168,24 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
         if (runSeqRef.current === seq) setOutput(handoff.text)
       })
   }, [tool.handoff, tool.onConsumeHandoff, dialect])
+
+  useEffect(() => {
+    if (tool.handoff?.kind === 'text-transfer' || consumedHandoffIdRef.current) return
+    const raw = tool.initialText?.trim()
+    if (!raw || raw === consumedInitialTextRef.current) return
+    consumedInitialTextRef.current = raw
+    setMode('format')
+    setSql(tool.initialText!)
+    setError('')
+    const seq = ++runSeqRef.current
+    void formatSqlSafely(tool.initialText!, dialect)
+      .then((formatted) => {
+        if (runSeqRef.current === seq) setOutput(formatted)
+      })
+      .catch(() => {
+        if (runSeqRef.current === seq) setOutput(tool.initialText!)
+      })
+  }, [tool.initialText, tool.handoff, dialect])
 
   // Params mode state
   const [paramInputMode, setParamInputMode] = useState<'form' | 'mybatis' | 'json'>('form')
@@ -204,7 +223,7 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
   const runSeqRef = useRef(0)
 
   useEffect(() => {
-    if (consumedHandoffIdRef.current || tool.handoff?.kind === 'text-transfer') return
+    if (consumedHandoffIdRef.current || consumedInitialTextRef.current || tool.handoff?.kind === 'text-transfer' || tool.initialText?.trim()) return
     const seq = ++runSeqRef.current
     void formatSqlSafely(SQL_SAMPLES.cte.sql, 'mysql')
       .then((res) => {

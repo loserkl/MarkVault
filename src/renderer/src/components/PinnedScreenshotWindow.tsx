@@ -5,14 +5,16 @@ import {
   Eye,
   FilePlus2,
   Ghost,
+  Loader2,
   Minimize2,
   Pencil,
   Pin,
   RotateCw,
+  ScanText,
   X
 } from 'lucide-react'
 import type { PinnedScreenshotDetail } from '../../../shared/types'
-import { IconButton } from '../ui'
+import { Button, IconButton } from '../ui'
 
 const OPACITY_PRESETS = [1, 0.85, 0.7, 0.5, 0.35]
 const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.includes('Mac')
@@ -29,6 +31,9 @@ export default function PinnedScreenshotWindow() {
   const [hudMessage, setHudMessage] = useState<string | null>(null)
   const [compactBar, setCompactBar] = useState<boolean>(() => window.innerWidth < 310)
   const [dragging, setDragging] = useState(false)
+  const [ocrBusy, setOcrBusy] = useState(false)
+  const [ocrText, setOcrText] = useState<string | null>(null)
+  const ocrBusyRef = useRef(false)
 
   const hudTimerRef = useRef<number | null>(null)
   const notifiedReadyRef = useRef(false)
@@ -161,20 +166,84 @@ export default function PinnedScreenshotWindow() {
     await window.api.editPinInWorkbench(pinId)
   }, [pinId])
 
+  const handleToggleClickThrough = useCallback(async () => {
+    if (!pinId || !detailRef.current) return
+    const nextEnabled = !detailRef.current.clickThrough
+    const updated = await window.api.setPinClickThrough(pinId, nextEnabled)
+    if (updated) {
+      showHud(nextEnabled ? '已开启鼠标穿透（可从管理面板或快捷键恢复）' : '已取消鼠标穿透')
+    }
+  }, [pinId, showHud])
+
+  const handleRunOcr = useCallback(async () => {
+    if (!pinId || ocrBusyRef.current) return
+    ocrBusyRef.current = true
+    setOcrBusy(true)
+    showHud('正在识别文字…')
+    try {
+      const res = await window.api.ocrPinWindow(pinId, 'auto')
+      if (!res?.ok) {
+        showHud(res?.error || '识别失败')
+        return
+      }
+      const trimmed = (res.text || '').trim()
+      if (!trimmed) {
+        setOcrText(null)
+        showHud('未识别到文字')
+        return
+      }
+      const canShowDrawer = window.innerWidth >= 220 && window.innerHeight >= 140
+      if (canShowDrawer) {
+        setOcrText(trimmed)
+      }
+      showHud(`已提取并复制 ${trimmed.length} 字`)
+    } catch {
+      showHud('离线 OCR 识别失败')
+    } finally {
+      ocrBusyRef.current = false
+      setOcrBusy(false)
+    }
+  }, [pinId, showHud])
+
+  const handleCopyOcrText = useCallback(async () => {
+    if (!ocrText) return
+    const ok = await window.api.copyCaptureText(ocrText)
+    showHud(ok ? '已复制识别文字' : '复制失败')
+  }, [ocrText, showHud])
+
+  const handleOpenInOcrTool = useCallback(() => {
+    if (!pinId) return
+    void window.api.openPinInOcr(pinId)
+  }, [pinId])
+
   const handleClose = useCallback(() => {
     if (!pinId) return
     void window.api.closePinWindow(pinId)
   }, [pinId])
 
   useEffect(() => {
+    if (!pinId) return
+    return window.api.onPinTriggerOcr?.((targetPinId) => {
+      if (targetPinId === pinId) void handleRunOcr()
+    })
+  }, [handleRunOcr, pinId])
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
       if (e.key === 'Escape') {
         e.preventDefault()
+        if (ocrText !== null) {
+          setOcrText(null)
+          return
+        }
         handleClose()
       } else if (mod && e.key.toLowerCase() === 'c') {
+        const selected = window.getSelection?.()?.toString()
+        if (ocrText !== null && selected) return
         e.preventDefault()
-        void handleCopy()
+        if (ocrText !== null) void handleCopyOcrText()
+        else void handleCopy()
       } else if (mod && e.key.toLowerCase() === 's') {
         e.preventDefault()
         void handleSave()
@@ -190,6 +259,9 @@ export default function PinnedScreenshotWindow() {
       } else if (!mod && e.key.toLowerCase() === 'r') {
         e.preventDefault()
         void handleRotate()
+      } else if (!mod && e.key.toLowerCase() === 'o') {
+        e.preventDefault()
+        void handleRunOcr()
       } else if (!mod && e.key.toLowerCase() === 'e') {
         e.preventDefault()
         void handleEditInWorkbench()
@@ -203,12 +275,15 @@ export default function PinnedScreenshotWindow() {
   }, [
     handleClose,
     handleCopy,
+    handleCopyOcrText,
     handleEditInWorkbench,
     handleResetZoom,
     handleRotate,
+    handleRunOcr,
     handleSave,
     handleStepZoom,
-    handleToggleCollapse
+    handleToggleCollapse,
+    ocrText
   ])
 
   const handlePointerDown = useCallback(
@@ -307,6 +382,7 @@ export default function PinnedScreenshotWindow() {
 
   const handleWheel = useCallback(
     (e: React.WheelEvent<HTMLDivElement>) => {
+      if ((e.target as HTMLElement | null)?.closest('[data-pin-control="true"]')) return
       const cur = detailRef.current
       if (!pinId || !cur) return
       e.preventDefault()
@@ -457,6 +533,20 @@ export default function PinnedScreenshotWindow() {
               <IconButton
                 size="xs"
                 tooltipSide="top"
+                active={ocrText !== null}
+                disabled={ocrBusy}
+                label="提取文字并复制 (O)"
+                onClick={() => void handleRunOcr()}
+              >
+                {ocrBusy ? (
+                  <Loader2 className="animate-spin" strokeWidth={1.75} />
+                ) : (
+                  <ScanText strokeWidth={1.75} />
+                )}
+              </IconButton>
+              <IconButton
+                size="xs"
+                tooltipSide="top"
                 label="在工作台标注编辑 (E)"
                 onClick={() => void handleEditInWorkbench()}
               >
@@ -491,6 +581,15 @@ export default function PinnedScreenshotWindow() {
                   <IconButton
                     size="xs"
                     tooltipSide="top"
+                    active={detail.clickThrough}
+                    label={detail.clickThrough ? '取消鼠标穿透' : '开启鼠标穿透'}
+                    onClick={() => void handleToggleClickThrough()}
+                  >
+                    <Ghost strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton
+                    size="xs"
+                    tooltipSide="top"
                     label={`保存为 PNG (${MOD_LABEL}S)`}
                     onClick={() => void handleSave()}
                   >
@@ -508,6 +607,34 @@ export default function PinnedScreenshotWindow() {
               </IconButton>
             </div>
           </div>
+
+          {ocrText !== null && (
+            <div
+              data-pin-control="true"
+              className="absolute inset-x-2 bottom-10 z-popover flex max-h-[55%] flex-col overflow-hidden rounded-lg border border-separator-strong bg-elevated/95 shadow-popover"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-separator px-2.5 py-1.5">
+                <span className="inline-flex items-center gap-1 text-caption font-medium text-primary">
+                  <ScanText className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
+                  <span>识别结果（已复制）</span>
+                </span>
+                <div className="flex items-center gap-1">
+                  <Button size="xs" variant="plain" onClick={() => void handleCopyOcrText()}>
+                    复制
+                  </Button>
+                  <Button size="xs" variant="secondary" onClick={handleOpenInOcrTool}>
+                    去细调
+                  </Button>
+                  <IconButton size="xs" label="收起识别结果 (Esc)" onClick={() => setOcrText(null)}>
+                    <X strokeWidth={1.75} />
+                  </IconButton>
+                </div>
+              </div>
+              <pre className="mv-thin-scroll m-0 max-h-40 overflow-auto whitespace-pre-wrap break-words px-2.5 py-2 text-caption text-primary select-text">
+                {ocrText}
+              </pre>
+            </div>
+          )}
 
           {detail.clickThrough && (
             <div className="pointer-events-none absolute left-1.5 top-1.5 z-panel inline-flex items-center gap-1 rounded-md bg-hud/90 px-2 py-0.5 text-caption font-medium text-hud-text">

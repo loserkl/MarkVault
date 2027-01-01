@@ -17,6 +17,7 @@ import {
   Redo2,
   RotateCcw,
   Scan,
+  ScanText,
   Settings2,
   Square,
   Type,
@@ -1239,6 +1240,9 @@ export default function ScreenCaptureOverlay() {
       } else if (!mod && (key === 't' || key === 'p') && selection) {
         e.preventDefault()
         void handleComplete('pin')
+      } else if (!mod && key === 'o' && selection) {
+        e.preventDefault()
+        void handleComplete('ocr')
       } else if (!mod && key === 'c' && !selection && cursorPosRef.current) {
         e.preventDefault()
         let picked = lastColorStrRef.current
@@ -2041,6 +2045,14 @@ export default function ScreenCaptureOverlay() {
                 onClick={() => void handleComplete('save')}
               >
                 <Download strokeWidth={1.75} />
+              </IconButton>
+
+              <IconButton
+                size="sm"
+                label="提取文字并复制 (O)"
+                onClick={() => void handleComplete('ocr')}
+              >
+                <ScanText strokeWidth={1.75} />
               </IconButton>
 
               <IconButton size="sm" label="美化截图" onClick={() => void handleComplete('beautify')}>

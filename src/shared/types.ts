@@ -1374,7 +1374,7 @@ export interface ScreenshotState {
   config: ScreenshotConfig
 }
 
-export type CaptureAction = 'beautify' | 'copy' | 'pin' | 'save' | 'insert' | 'workbench'
+export type CaptureAction = 'beautify' | 'copy' | 'pin' | 'save' | 'insert' | 'workbench' | 'ocr'
 
 export interface CaptureDetectedWindow {
   ownerName: string

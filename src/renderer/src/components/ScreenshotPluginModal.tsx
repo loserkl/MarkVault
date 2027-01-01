@@ -24,6 +24,7 @@ import {
   Pin,
   Redo2,
   RotateCcw,
+  ScanText,
   Scissors,
   Square,
   Trash2,
@@ -1208,6 +1209,26 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <Button size="sm" onClick={() => void stashImage(exportCompositeDataUrl())}>收入收纳盒</Button>
+                <Button
+                  size="sm"
+                  icon={<ScanText className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                  onClick={() => {
+                    const url = exportCompositeDataUrl()
+                    if (!url) return
+                    onToast?.('正在离线识别文字…', 'info')
+                    void window.api.ocrScreenshotImage(url).then((res) => {
+                      if (!res?.ok) {
+                        onToast?.(res?.error || '识别失败', 'error')
+                      } else if (!res.text.trim()) {
+                        onToast?.('未识别到文字', 'info')
+                      } else {
+                        onToast?.(`已提取并复制 ${res.text.length} 字`, 'success')
+                      }
+                    }).catch(() => onToast?.('离线 OCR 识别失败', 'error'))
+                  }}
+                >
+                  提取文字
+                </Button>
                 <Button size="sm" icon={<ImagePlus size={14}/>} onClick={() => void beautify(exportCompositeDataUrl())}>去美化</Button>
                 <Button
                   variant="secondary"
