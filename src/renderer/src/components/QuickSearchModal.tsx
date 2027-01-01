@@ -1,6 +1,6 @@
 import { PAGE_GUIDES } from '../data/pageGuides'
 import { isPageGuideTourOpen, PageGuide, popPageGuideScope, pushPageGuideScope } from '../ui/PageGuide'
-import { CloseButton, FilterChip } from '../ui'
+import { CloseButton, FilterChip, closeExternalPortalMenus } from '../ui'
 import { Button } from '../ui'
 import React, { lazy, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -113,6 +113,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   const guideScope = useId()
   useLayoutEffect(() => {
     if (!open) return
+    closeExternalPortalMenus(panelRef.current)
     pushPageGuideScope(guideScope)
     return () => popPageGuideScope(guideScope)
   }, [open, guideScope])

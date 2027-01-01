@@ -569,6 +569,22 @@ function getPreviewMarkdownIt(): MarkdownIt {
     }
   }
   md.use(tableLayoutPlugin)
+  // Wrap standard Markdown preview tables (without layout metadata) in .mv-table-scroll
+  // so wide tables scroll horizontally and sticky headers stay pinned cleanly.
+  const prevTableOpen =
+    md.renderer.rules.table_open ||
+    ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
+  const prevTableClose =
+    md.renderer.rules.table_close ||
+    ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
+  md.renderer.rules.table_open = (tokens, idx, options, env, self) => {
+    const html = prevTableOpen(tokens, idx, options, env, self)
+    return tokens[idx].meta ? html : `<div class="mv-table-scroll">\n${html}`
+  }
+  md.renderer.rules.table_close = (tokens, idx, options, env, self) => {
+    const html = prevTableClose(tokens, idx, options, env, self)
+    return tokens[idx].meta ? html : `${html}</div>\n`
+  }
   md.use(unwrapMarkdownFencePlugin)
 
   // Headings with TOC extraction + source line mapping (reads per-render env, zero closure leaks)

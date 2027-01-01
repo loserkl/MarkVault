@@ -28,6 +28,14 @@ interface TooltipCoords {
 // Keep at most one custom Tooltip visible at a time so focus + hover tooltips never overlap.
 let activeTooltipDismiss: (() => void) | null = null
 
+export function dismissActiveTooltip(): void {
+  if (activeTooltipDismiss) {
+    const dismiss = activeTooltipDismiss
+    activeTooltipDismiss = null
+    dismiss()
+  }
+}
+
 export const Tooltip: React.FC<TooltipProps> = ({
   label,
   shortcut,

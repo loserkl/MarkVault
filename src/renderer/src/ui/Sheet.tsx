@@ -4,7 +4,7 @@ import { ExternalLink, Maximize2, Minimize2, Minus, Pin } from 'lucide-react'
 import { usePresence } from '../hooks/usePresence'
 import { IconButton } from './IconButton'
 import { CloseButton } from './ControlButtons'
-import { hasOpenPortalMenu } from './Menu'
+import { closeExternalPortalMenus, hasOpenPortalMenu } from './Menu'
 import { ResizeHandles, useModalResize } from './ResizableModal'
 import type { PageGuideContent } from '../data/pageGuides'
 import { isPageGuideTourOpen, PageGuide, PageGuideScopeContext, popPageGuideScope, pushPageGuideScope } from './PageGuide'
@@ -296,7 +296,10 @@ export const Sheet: React.FC<SheetProps> = ({
     if (!panel) return
     setNested(!isStandaloneRoot && isModalOpen())
     pushSheetLayer(sheetId, !isStandaloneRoot)
-    if (!isStandaloneRoot) pushPageGuideScope(sheetId)
+    if (!isStandaloneRoot) {
+      closeExternalPortalMenus(panel)
+      pushPageGuideScope(sheetId)
+    }
     return () => {
       popSheetLayer(sheetId)
       if (!isStandaloneRoot) popPageGuideScope(sheetId)

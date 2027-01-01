@@ -89,7 +89,8 @@ html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdi
 html[data-custom-bg='on'] :is(
   .mv-rich-prosemirror .tableWrapper thead th,
   .mv-rich-prosemirror .tableWrapper tbody > tr:first-child > th,
-  .markdown-preview .mv-table-scroll thead th
+  .markdown-preview .mv-table-scroll thead th,
+  .markdown-preview table thead th
 ) {
   background: var(--mv-surface-chrome, #f8f9fa);
 }
@@ -97,7 +98,8 @@ html[data-custom-bg='on'] :is(
 html.dark[data-custom-bg='on'] :is(
   .mv-rich-prosemirror .tableWrapper thead th,
   .mv-rich-prosemirror .tableWrapper tbody > tr:first-child > th,
-  .markdown-preview .mv-table-scroll thead th
+  .markdown-preview .mv-table-scroll thead th,
+  .markdown-preview table thead th
 ) {
   background: var(--mv-surface-elevated, #222328);
 }
@@ -312,6 +314,7 @@ html[data-custom-bg='on'] .mv-rich-code-body-clamped .mv-rich-code-gutter {
   font-family: var(--mv-font-mono);
   padding: 24px 24px 140px 10px;
   overflow: auto;
+  scrollbar-gutter: stable;
   contain: layout style paint;
 }
 
@@ -1545,6 +1548,7 @@ html[data-custom-bg='on'] .mv-rich-code-body-clamped .mv-rich-code-gutter {
   left: 0;
   z-index: 1;
   align-self: stretch;
+  box-shadow: 4px 0 10px -4px color-mix(in srgb, var(--mv-text-primary) 12%, transparent);
 }
 
 .mv-rich-code-body-clamped .mv-rich-code-pre {
@@ -1673,6 +1677,19 @@ html[data-custom-bg='on'] .mv-rich-code-body-clamped .mv-rich-code-gutter {
   overflow: visible;
 }
 
+.markdown-preview .mv-table-scroll > table tr:first-child > :first-child {
+  border-top-left-radius: calc(var(--mv-radius-lg) - 1px);
+}
+.markdown-preview .mv-table-scroll > table tr:first-child > :last-child {
+  border-top-right-radius: calc(var(--mv-radius-lg) - 1px);
+}
+.markdown-preview .mv-table-scroll > table tr:last-child > :first-child {
+  border-bottom-left-radius: calc(var(--mv-radius-lg) - 1px);
+}
+.markdown-preview .mv-table-scroll > table tr:last-child > :last-child {
+  border-bottom-right-radius: calc(var(--mv-radius-lg) - 1px);
+}
+
 .mv-rich-prosemirror .tableWrapper thead th,
 .mv-rich-prosemirror .tableWrapper tbody > tr:first-child > th,
 .markdown-preview .mv-table-scroll thead th {
@@ -1768,6 +1785,12 @@ html[data-custom-bg='on'] .mv-rich-code-body-clamped .mv-rich-code-gutter {
   overflow-wrap: break-word;
   word-break: normal;
   line-height: 1.55;
+}
+
+/* Prevent non-index columns in wide auto-layout tables from collapsing into 1-char vertical towers */
+.mv-rich-prosemirror table:not([data-mv-table-widths]):has(tr > :nth-child(5)) :is(th, td):not(:first-child),
+.markdown-preview .mv-table-scroll > table:not([style*='table-layout:fixed']):has(tr > :nth-child(5)) :is(th, td):not(:first-child) {
+  min-width: 100px;
 }
 
 .mv-rich-prosemirror table[data-mv-table-widths] th,

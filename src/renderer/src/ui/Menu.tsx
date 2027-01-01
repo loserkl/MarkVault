@@ -3,12 +3,27 @@ import { createPortal } from 'react-dom'
 import { Check } from 'lucide-react'
 import { usePresence } from '../hooks/usePresence'
 import { formatShortcut } from './Kbd'
+import { dismissActiveTooltip } from './Tooltip'
 
 let openPortalMenuCount = 0
 const openPortalMenus: HTMLDivElement[] = []
+const openPortalMenuEntries: Array<{
+  el: HTMLDivElement | null
+  anchorEl: HTMLElement | null | undefined
+  close: () => void
+}> = []
 
 export function hasOpenPortalMenu(): boolean {
   return openPortalMenuCount > 0
+}
+
+export function closeExternalPortalMenus(containerEl?: HTMLElement | null): void {
+  dismissActiveTooltip()
+  for (const entry of openPortalMenuEntries.slice()) {
+    if (containerEl && entry.anchorEl && containerEl.contains(entry.anchorEl)) continue
+    if (containerEl && entry.el && containerEl.contains(entry.el)) continue
+    entry.close()
+  }
 }
 
 interface MenuContextValue {
@@ -145,6 +160,12 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
     if (currentMenuEl) {
       openPortalMenus.push(currentMenuEl)
     }
+    const menuEntry = {
+      el: currentMenuEl,
+      anchorEl,
+      close: () => onCloseRef.current()
+    }
+    openPortalMenuEntries.push(menuEntry)
     let closedByKeyboard = false
     const previousFocus = document.activeElement as HTMLElement | null
     const focusable = () => [...(menuRef.current?.querySelectorAll<HTMLElement>(
@@ -243,6 +264,8 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         const idx = openPortalMenus.lastIndexOf(currentMenuEl)
         if (idx !== -1) openPortalMenus.splice(idx, 1)
       }
+      const entryIdx = openPortalMenuEntries.indexOf(menuEntry)
+      if (entryIdx !== -1) openPortalMenuEntries.splice(entryIdx, 1)
       window.removeEventListener('mousedown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('scroll', onAncestorScroll, true)
