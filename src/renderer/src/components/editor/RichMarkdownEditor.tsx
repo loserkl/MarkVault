@@ -4746,15 +4746,16 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                 </Button>
                 <ToolbarGroup className="border-l border-separator pl-1.5">
                   <Plus aria-hidden="true" size={12} strokeWidth={1.75} className="text-tertiary" />
-                  <Button variant="plain" size="xs" title="在上方插入一行" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).addRowBefore().run() }}>上行</Button>
-                  <Button variant="plain" size="xs" title="在下方插入一行" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).addRowAfter().run() }}>下行</Button>
-                  <Button variant="plain" size="xs" title="在左侧插入一列" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).addColumnBefore().run() }}>左列</Button>
-                  <Button variant="plain" size="xs" title="在右侧插入一列" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).addColumnAfter().run() }}>右列</Button>
+                  <Button variant="plain" size="xs" title="在上方插入一行" tooltipSide="top" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).addRowBefore().run() }}>上行</Button>
+                  <Button variant="plain" size="xs" title="在下方插入一行" tooltipSide="top" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).addRowAfter().run() }}>下行</Button>
+                  <Button variant="plain" size="xs" title="在左侧插入一列" tooltipSide="top" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).addColumnBefore().run() }}>左列</Button>
+                  <Button variant="plain" size="xs" title="在右侧插入一列" tooltipSide="top" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).addColumnAfter().run() }}>右列</Button>
                 </ToolbarGroup>
                 <ToolbarGroup className="border-l border-separator pl-1.5">
                   <IconButton
                     size="xs"
                     label="当前行上移"
+                    tooltipSide="top"
                     onClick={() => {
                       if (!moveTableRow(editor, 'up')) {
                         onToastRef.current?.('当前行已在顶部或不支持移动（表头行固定在首行）', 'info')
@@ -4766,6 +4767,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                   <IconButton
                     size="xs"
                     label="当前行下移"
+                    tooltipSide="top"
                     onClick={() => {
                       if (!moveTableRow(editor, 'down')) {
                         onToastRef.current?.('当前行已在底部或表头行不可下移', 'info')
@@ -4777,6 +4779,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                   <IconButton
                     size="xs"
                     label="当前列左移"
+                    tooltipSide="top"
                     onClick={() => {
                       if (!moveTableColumn(editor, 'left')) {
                         onToastRef.current?.('当前列已在最左侧', 'info')
@@ -4788,6 +4791,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                   <IconButton
                     size="xs"
                     label="当前列右移"
+                    tooltipSide="top"
                     onClick={() => {
                       if (!moveTableColumn(editor, 'right')) {
                         onToastRef.current?.('当前列已在最右侧', 'info')
@@ -4799,6 +4803,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                   <IconButton
                     size="xs"
                     label="按当前列排序（自动识别数字/中文，总计行固定在底部）"
+                    tooltipSide="top"
                     onClick={() => {
                       const dir = sortTableByActiveColumn(editor)
                       if (dir) {
@@ -4816,7 +4821,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                 </ToolbarGroup>
                 <ToolbarGroup className="border-l border-separator pl-1.5">
                   {TABLE_ALIGNMENTS.map(({ value, label, Icon }) => (
-                    <IconButton key={value} size="xs" label={label} active={tableAlign === value} onClick={() => {
+                    <IconButton key={value} size="xs" label={label} tooltipSide="top" active={tableAlign === value} onClick={() => {
                       const next = tableAlign === value ? null : value
                       if (setTableColumnAlignment(editor, next)) setTableAlign(next)
                     }}>
@@ -4826,6 +4831,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                   <TextColorPopover
                     size="xs"
                     label="单元格文字与底色"
+                    tooltipSide="top"
                     bgMode="cell"
                     activeFg={activeFormat.textColor}
                     activeBg={activeFormat.cellBg}
@@ -4837,6 +4843,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                   <IconButton
                     size="xs"
                     label="复制表格（可直接粘贴到 Excel / 飞书）"
+                    tooltipSide="top"
                     onClick={() => {
                       const model = extractActiveTableExportModel(editor.state)
                       if (!model) return
@@ -4853,6 +4860,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                   <IconButton
                     size="xs"
                     label="复制表格为高清图片（可直接粘贴发微信）"
+                    tooltipSide="top"
                     onClick={() => {
                       const model = extractActiveTableExportModel(editor.state)
                       if (!model) return
@@ -4868,17 +4876,17 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                   </IconButton>
                 </ToolbarGroup>
                 <ToolbarGroup className="border-l border-separator pl-1.5">
-                  <Button variant="danger" size="xs" title="删除当前行" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).deleteRow().run() }}>删行</Button>
-                  <Button variant="danger" size="xs" title="删除当前列" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).deleteColumn().run() }}>删列</Button>
-                  <IconButton size="xs" label="删除表格" danger onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).deleteTable().run() }}>
+                  <Button variant="danger" size="xs" title="删除当前行" tooltipSide="top" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).deleteRow().run() }}>删行</Button>
+                  <Button variant="danger" size="xs" title="删除当前列" tooltipSide="top" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).deleteColumn().run() }}>删列</Button>
+                  <IconButton size="xs" label="删除表格" tooltipSide="top" danger onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).deleteTable().run() }}>
                     <Trash2 strokeWidth={1.75} />
                   </IconButton>
                 </ToolbarGroup>
                 <ToolbarGroup className="border-l border-separator pl-1.5">
-                  <IconButton size="xs" label="在表格后继续编辑" onClick={() => handleContainerModEnter(editor)}>
+                  <IconButton size="xs" label="在表格后继续编辑" tooltipSide="top" onClick={() => handleContainerModEnter(editor)}>
                     <CornerDownLeft strokeWidth={1.75} />
                   </IconButton>
-                  <IconButton size="xs" label="新建表格" onClick={onOpenTableModal}>
+                  <IconButton size="xs" label="新建表格" tooltipSide="top" onClick={onOpenTableModal}>
                     <Plus strokeWidth={1.75} />
                   </IconButton>
                 </ToolbarGroup>
@@ -4889,6 +4897,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                       size="xs"
                       type="button"
                       title={`已选 ${tableSummary.cellCount} 格（含 ${tableSummary.numericCount} 项数值）\n合计：${tableSummary.formattedSum} · 均值：${tableSummary.formattedAvg}\n点击复制合计`}
+                      tooltipSide="top"
                       onClick={() => {
                         void copyTextToClipboard(tableSummary.formattedSum).then((ok) => {
                           if (ok) {

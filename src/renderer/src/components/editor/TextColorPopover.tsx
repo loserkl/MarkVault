@@ -13,6 +13,7 @@ import { IconButton } from '../../ui'
 interface TextColorPopoverProps {
   size?: 'xs' | 'sm'
   label?: string
+  tooltipSide?: 'top' | 'bottom' | 'right'
   bgMode?: 'text' | 'cell'
   activeFg?: string | null
   activeBg?: string | null
@@ -27,6 +28,7 @@ const POPOVER_HEIGHT = 136
 export const TextColorPopover: React.FC<TextColorPopoverProps> = React.memo(({
   size = 'xs',
   label = '文字与背景颜色',
+  tooltipSide = 'bottom',
   bgMode = 'text',
   activeFg = null,
   activeBg = null,
@@ -103,6 +105,7 @@ export const TextColorPopover: React.FC<TextColorPopoverProps> = React.memo(({
         size={size}
         type="button"
         label={label}
+        tooltipSide={tooltipSide}
         active={open || hasAnyColor}
         aria-expanded={open}
         aria-haspopup="dialog"

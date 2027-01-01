@@ -25,6 +25,9 @@ interface TooltipCoords {
   preferredSide: 'top' | 'bottom' | 'right'
 }
 
+// Keep at most one custom Tooltip visible at a time so focus + hover tooltips never overlap.
+let activeTooltipDismiss: (() => void) | null = null
+
 export const Tooltip: React.FC<TooltipProps> = ({
   label,
   shortcut,
@@ -38,17 +41,23 @@ export const Tooltip: React.FC<TooltipProps> = ({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
   const tooltipRef = useRef<HTMLDivElement | null>(null)
+  const dismissRef = useRef<() => void>(() => {})
 
   const clear = () => {
     if (timerRef.current) {
       clearTimeout(timerRef.current)
       timerRef.current = null
     }
+    if (activeTooltipDismiss === dismissRef.current) {
+      activeTooltipDismiss = null
+    }
     if (coordsRef.current !== null) {
       coordsRef.current = null
       setCoords(null)
     }
   }
+
+  dismissRef.current = clear
 
   useEffect(() => clear, [])
 
@@ -58,6 +67,9 @@ export const Tooltip: React.FC<TooltipProps> = ({
       return
     }
     const dismiss = () => {
+      if (activeTooltipDismiss === dismissRef.current) {
+        activeTooltipDismiss = null
+      }
       coordsRef.current = null
       setCoords(null)
     }
@@ -83,7 +95,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
     const width = el.offsetWidth
     const height = el.offsetHeight
     const pad = 8
-    const gap = 6
+    const gap = 8
     const { trigger, preferredSide } = coords
 
     const nativeVp = document.querySelector<HTMLElement>('[data-native-web-viewport]')
@@ -182,6 +194,10 @@ export const Tooltip: React.FC<TooltipProps> = ({
         return
       }
       const rect = triggerRef.current.getBoundingClientRect()
+      if (activeTooltipDismiss && activeTooltipDismiss !== dismissRef.current) {
+        activeTooltipDismiss()
+      }
+      activeTooltipDismiss = dismissRef.current
       setCoords({
         trigger: {
           left: rect.left,
@@ -231,7 +247,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
     }
   })
 
-  const singleLine = label.length <= 26
+  const singleLine = label.length <= 26 && !label.includes('\n')
 
   return (
     <>
@@ -246,12 +262,12 @@ export const Tooltip: React.FC<TooltipProps> = ({
               top: '0px',
               visibility: 'hidden'
             }}
-            className={`fixed z-tooltip pointer-events-none w-max max-w-[min(320px,calc(100vw-16px))] px-2.5 py-1 rounded-lg bg-elevated text-primary text-caption font-medium leading-4 tracking-[0.005em] shadow-popover mv-sheen border border-separator-strong/90 flex items-center gap-1.5 mv-animate-in ${
+            className={`fixed z-tooltip pointer-events-none w-max max-w-[min(320px,calc(100vw-16px))] px-2.5 py-1 rounded-lg bg-hud text-hud-text text-caption font-medium leading-4 tracking-[0.005em] shadow-popover border border-hud-text/15 flex items-center gap-1.5 mv-animate-in ${
               singleLine ? 'whitespace-nowrap' : ''
             }`}
           >
-            <span className={singleLine ? 'whitespace-nowrap' : 'leading-snug'}>{label}</span>
-            {shortcut && <Kbd keys={shortcut} />}
+            <span className={singleLine ? 'whitespace-nowrap' : 'whitespace-pre-line leading-snug'}>{label}</span>
+            {shortcut && <Kbd keys={shortcut} inverted />}
           </div>,
           document.body
         )}

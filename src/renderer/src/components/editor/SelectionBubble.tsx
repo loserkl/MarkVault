@@ -83,6 +83,7 @@ const BubbleBtn: React.FC<{
     type="button"
     label={label}
     shortcut={shortcutKeys}
+    tooltipSide="top"
     active={active}
     onClick={onClick}
   >
@@ -199,6 +200,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
             size="sm"
             type="button"
             label="返回格式栏"
+            tooltipSide="top"
             onClick={() => setMode('format')}
           >
             <X className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -243,6 +245,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
             size="sm"
             type="button"
             label="返回格式栏"
+            tooltipSide="top"
             onClick={() => setMode('format')}
           >
             <X className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -302,6 +305,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
             <TextColorPopover
               size="sm"
               label="文字与背景颜色"
+              tooltipSide="top"
               bgMode="text"
               activeFg={active?.textColor}
               activeBg={active?.textBg}
@@ -345,7 +349,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
           {onSaveSnippet && (
             <>
               <ToolbarGroup separated />
-              <Tooltip label="将选中正文存为可复用片段（保留格式）">
+              <Tooltip label="将选中正文存为可复用片段（保留格式）" side="top">
                 <Button
                   variant="plain"
                   size="sm"
@@ -372,7 +376,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
           {onAiAction && (
             <>
               <ToolbarGroup separated />
-              <Tooltip label="AI 润色 / 精简 / 翻译 / 解释选中文本">
+              <Tooltip label="AI 润色 / 精简 / 翻译 / 解释选中文本" side="top">
                 <Button
                   variant="plain"
                   size="sm"
@@ -387,7 +391,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
             </>
           )}
           {onPluginAction && plugins.length > 0 && (
-            <Tooltip label="用插件工具处理选中文本">
+            <Tooltip label="用插件工具处理选中文本" side="top">
               <Button
                 variant="plain"
                 size="sm"

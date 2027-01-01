@@ -75,7 +75,7 @@ html[data-custom-bg='on'] :is(.mv-home-topbar, .mv-plugin-header) {
 }
 
 /* Keep overlay modals, settings dialogs, and menus opaque for crisp contrast over any wallpaper */
-html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdialog'], [role='menu'], [data-custom-bg-solid='true']) {
+html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdialog'], [role='menu'], [role='tooltip'], [data-custom-bg-solid='true']) {
   --mv-bg-window: var(--mv-surface-window, #ffffff);
   --mv-bg-sidebar: var(--mv-surface-sidebar, #f8f9fa);
   --mv-bg-list: var(--mv-surface-list, #fbfbfc);

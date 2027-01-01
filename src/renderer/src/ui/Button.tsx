@@ -13,6 +13,7 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   icon?: React.ReactNode
   pressed?: boolean
   shortcut?: string
+  tooltipSide?: 'top' | 'bottom' | 'right'
 }
 
 const variants: Record<ButtonVariant, string> = {
@@ -45,6 +46,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
     style,
     title,
     shortcut,
+    tooltipSide,
     ...rest
   },
   ref
@@ -155,7 +157,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
     </button>
   )
   return title ? (
-    <Tooltip label={title} shortcut={shortcut}>
+    <Tooltip label={title} shortcut={shortcut} side={tooltipSide}>
       {button}
     </Tooltip>
   ) : (

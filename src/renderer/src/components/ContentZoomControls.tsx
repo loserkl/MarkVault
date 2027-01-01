@@ -31,7 +31,6 @@ export function ContentZoomControls({ label, preference, onBeforeChange }: Conte
       <IconButton
         label="缩小内容"
         size="xs"
-        nativeTooltip
         disabled={value <= min}
         onClick={() => changeZoom(Math.max(min, value - step))}
       >
@@ -50,7 +49,6 @@ export function ContentZoomControls({ label, preference, onBeforeChange }: Conte
       <IconButton
         label="放大内容"
         size="xs"
-        nativeTooltip
         disabled={value >= max}
         onClick={() => changeZoom(Math.min(max, value + step))}
       >
