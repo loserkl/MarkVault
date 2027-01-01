@@ -8,6 +8,7 @@ import {
   Highlighter,
   Code,
   Link as LinkIcon,
+  BellPlus,
   BookmarkPlus,
   Paintbrush,
   Puzzle,
@@ -49,6 +50,7 @@ interface SelectionBubbleProps {
   onToggleFormatBrush?: (lockContinuous?: boolean) => void
   onOpenLink?: () => void
   onSaveSnippet?: () => void
+  onCreateReminder?: () => void
   onAiAction?: (action: SelectionAiAction) => void
   onPluginAction?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
@@ -104,6 +106,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
   onToggleFormatBrush,
   onOpenLink,
   onSaveSnippet,
+  onCreateReminder,
   onAiAction,
   onPluginAction,
   onOpenPluginCenter,
@@ -352,6 +355,11 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
                 </Button>
               </Tooltip>
             </>
+          )}
+          {onCreateReminder && (
+            <BubbleBtn label="设为提醒（关联当前笔记）" onClick={onCreateReminder}>
+              <BellPlus className="w-4 h-4" strokeWidth={1.75} />
+            </BubbleBtn>
           )}
           {onAiAction && (
             <>

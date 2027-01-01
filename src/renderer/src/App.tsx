@@ -264,6 +264,7 @@ export default function App() {
   const aiPanelOpen = inspectorOpen && inspectorTab === 'ai'
   const [dailyHubOpen, setDailyHubOpen] = useState(false)
   const [dailyHubLinkCurrent, setDailyHubLinkCurrent] = useState(false)
+  const [dailyHubPrefillTitle, setDailyHubPrefillTitle] = useState('')
   const [insightsOpen, setInsightsOpen] = useState(false)
   const [insightsTab, setInsightsTab] = useState<InsightsTab>('heatmap')
   const [plugins, setPlugins] = useState<InstalledPluginRecord[]>([])
@@ -2165,10 +2166,17 @@ export default function App() {
     setDailyHubOpen(true)
   }, [])
   const handleSetNoteReminder = useCallback((id: string) => {
-    void selectNote(id).then((selected) => { if (selected) { setDailyHubLinkCurrent(true); setDailyHubOpen(true) } })
+    void selectNote(id).then((selected) => {
+      if (selected) {
+        setDailyHubLinkCurrent(true)
+        setDailyHubPrefillTitle('')
+        setDailyHubOpen(true)
+      }
+    })
   }, [selectNote])
-  const handleOpenNoteReminder = useCallback(() => {
+  const handleOpenNoteReminder = useCallback((prefillTitle?: string) => {
     setDailyHubLinkCurrent(true)
+    setDailyHubPrefillTitle(typeof prefillTitle === 'string' ? prefillTitle : '')
     setDailyHubOpen(true)
   }, [])
   const handleOpenInsights = useCallback((initial: InsightsTab = 'heatmap') => {
@@ -4777,9 +4785,11 @@ export default function App() {
             activeNoteId={activeNote?.id ?? null}
             activeNoteTitle={activeNote?.title ?? ''}
             defaultLinkNote={dailyHubLinkCurrent}
+            initialTitle={dailyHubPrefillTitle}
             onClose={() => {
               setDailyHubOpen(false)
               setDailyHubLinkCurrent(false)
+              setDailyHubPrefillTitle('')
             }}
             onOpenNote={handleSelectNoteCb}
             onOpenDailyNote={handleOpenDailyNoteCb}

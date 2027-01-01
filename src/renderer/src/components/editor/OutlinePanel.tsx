@@ -8,11 +8,14 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Copy,
+  Eraser,
   FileSymlink,
+  ListOrdered,
   ListTree,
   MoreHorizontal,
   Search
 } from 'lucide-react'
+import { hasAnyNumberedHeading, type HeadingNumberingMode } from '@shared/headingNumbering'
 import { readingMinutes as calculateReadingMinutes } from '../../utils/reading'
 import {
   buildOutlineTree,
@@ -39,6 +42,7 @@ interface OutlinePanelProps {
   onMoveSection?: (headingIndex: number, direction: SectionMoveDirection) => void
   onCopySectionContent?: (headingIndex: number, heading: TocHeading) => void
   onCopySectionLink?: (heading: TocHeading) => void
+  onNumberHeadings?: (mode: HeadingNumberingMode) => void
 }
 
 function highlightFilterTokens(text: string, query: string): React.ReactNode {
@@ -75,11 +79,13 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
     onJumpHeading,
     onMoveSection,
     onCopySectionContent,
-    onCopySectionLink
+    onCopySectionLink,
+    onNumberHeadings
   }) => {
     const [collapsedIndices, setCollapsedIndices] = useState<Set<number>>(() => new Set())
     const [filterQuery, setFilterQuery] = useState('')
     const [manualSearchOpen, setManualSearchOpen] = useState(false)
+    const [numberMenuAnchor, setNumberMenuAnchor] = useState<HTMLElement | null>(null)
     const [actionMenu, setActionMenu] = useState<{
       index: number
       anchorEl?: HTMLElement | null
@@ -94,6 +100,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
       setCollapsedIndices(new Set())
       setFilterQuery('')
       setManualSearchOpen(false)
+      setNumberMenuAnchor(null)
       setActionMenu(null)
       if (listScrollRef.current) listScrollRef.current.scrollTop = 0
     }, [noteId])
@@ -104,11 +111,14 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
       [treeNodes]
     )
     const sectionActionsEnabled = Boolean(canMoveSections && onMoveSection)
+    const headingNumberingEnabled = Boolean(canMoveSections && onNumberHeadings && headings.length > 0)
+    const hasNumberedHeadings = useMemo(() => hasAnyNumberedHeading(headings), [headings])
     const hasHeadingMenu = Boolean(sectionActionsEnabled || onCopySectionContent || onCopySectionLink)
 
     useEffect(() => {
       if (!sectionActionsEnabled) setActionMenu(null)
-    }, [sectionActionsEnabled])
+      if (!headingNumberingEnabled) setNumberMenuAnchor(null)
+    }, [sectionActionsEnabled, headingNumberingEnabled])
 
     // Smart collapse targets: if there's a single root H1 wrapping multiple chapters, fold depth >= 1
     // so collapsing turns a 44-heading handbook into a clean top-level chapter overview instead of 1 line.
@@ -232,6 +242,21 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                     label="筛选大纲标题"
                   >
                     <Search className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </IconButton>
+                )}
+
+                {headingNumberingEnabled && (
+                  <IconButton
+                    size="xs"
+                    type="button"
+                    active={Boolean(numberMenuAnchor)}
+                    onClick={(e) => {
+                      const el = e.currentTarget
+                      setNumberMenuAnchor((prev) => (prev ? null : el))
+                    }}
+                    label="章节自动编号"
+                  >
+                    <ListOrdered className="w-3.5 h-3.5" strokeWidth={1.75} />
                   </IconButton>
                 )}
 
@@ -482,6 +507,32 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
               )}
             </>
           )}
+        </PortalMenu>
+
+        <PortalMenu
+          open={Boolean(headingNumberingEnabled && numberMenuAnchor)}
+          anchorEl={numberMenuAnchor}
+          align="right"
+          widthClass="w-44"
+          onClose={() => setNumberMenuAnchor(null)}
+        >
+          <MenuItem
+            icon={<ListOrdered className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            label="自动编号（1. / 1.1）"
+            onSelect={() => {
+              setNumberMenuAnchor(null)
+              onNumberHeadings?.('apply')
+            }}
+          />
+          <MenuItem
+            icon={<Eraser className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            label="清除标题编号"
+            disabled={!hasNumberedHeadings}
+            onSelect={() => {
+              setNumberMenuAnchor(null)
+              onNumberHeadings?.('strip')
+            }}
+          />
         </PortalMenu>
       </aside>
     )

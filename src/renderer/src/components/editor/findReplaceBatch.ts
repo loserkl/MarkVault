@@ -13,13 +13,17 @@ export function applyBatchedFindReplaceAll(
   doc: PMNode,
   schema: Schema,
   matches: ReadonlyArray<{ from: number; to: number }>,
-  replaceQuery: string
+  replaceQuery: string | ((matchedText: string) => string)
 ): void {
   if (matches.length === 0) return
+  const resolveReplacement =
+    typeof replaceQuery === 'function' ? replaceQuery : () => replaceQuery
+
   if (matches.length <= 200) {
     for (let i = matches.length - 1; i >= 0; i--) {
       const m = matches[i]
-      tr.insertText(replaceQuery, m.from, m.to)
+      const matched = typeof replaceQuery === 'function' ? doc.textBetween(m.from, m.to, '\n', ' ') : ''
+      tr.insertText(resolveReplacement(matched), m.from, m.to)
     }
     return
   }
@@ -96,7 +100,8 @@ export function applyBatchedFindReplaceAll(
         for (const m of bucket.matches) {
           const relFrom = m.from - nodeStart
           const relTo = m.to - nodeStart
-          parts.push(bucket.text.slice(cursor, relFrom), replaceQuery)
+          const matched = bucket.text.slice(relFrom, relTo)
+          parts.push(bucket.text.slice(cursor, relFrom), resolveReplacement(matched))
           cursor = relTo
         }
         parts.push(bucket.text.slice(cursor))
@@ -114,7 +119,8 @@ export function applyBatchedFindReplaceAll(
       from: m.from,
       to: m.to,
       run: () => {
-        tr.insertText(replaceQuery, m.from, m.to)
+        const matched = typeof replaceQuery === 'function' ? doc.textBetween(m.from, m.to, '\n', ' ') : ''
+        tr.insertText(resolveReplacement(matched), m.from, m.to)
       }
     })
   }

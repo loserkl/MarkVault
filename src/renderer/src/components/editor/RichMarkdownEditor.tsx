@@ -108,6 +108,11 @@ import {
   RICH_SELECTION_WRAP_PAIRS
 } from '../../utils/editorSmartInput'
 import { polishMarkdownTypography } from '@shared/textPolish'
+import {
+  computeHeadingPrefixes,
+  stripHeadingNumberPrefix,
+  type HeadingNumberingMode
+} from '@shared/headingNumbering'
 import type { Note, NoteHeadingsResponse, NoteSummary } from '@shared/types'
 import { sanitizeNoteHtml } from '@shared/noteHtml'
 import {
@@ -120,6 +125,7 @@ import {
   serializeTable
 } from './markdownBridge'
 import { applyBatchedFindReplaceAll } from './findReplaceBatch'
+import { createFindReplacer, resolveFindReplacement } from './findMatchEngine'
 import { scrollFindMatchIntoView } from '../../utils/findScroll'
 import {
   activeBlockFocusPluginKey,
@@ -349,6 +355,7 @@ export interface RichEditorHandle {
   restoreCursorAnchor: (anchor: EditorCursorAnchor) => boolean
   insertMarkdownAtAnchor: (anchor: EditorCursorAnchor, md: string) => boolean
   moveSection: (headingIndex: number, direction: SectionMoveDirection) => number | null
+  applyHeadingNumbering: (mode: HeadingNumberingMode) => number
   insertOrUpdateToc: (
     mode: 'insert' | 'update'
   ) => { status: 'inserted' | 'updated' | 'no-headings' | 'not-in-toc'; count: number }
@@ -383,6 +390,7 @@ interface RichMarkdownEditorProps {
   onOpenPluginCenter?: () => void
   onOpenSnippetPicker?: (anchor: EditorCursorAnchor) => void
   onSaveSelectionAsSnippet?: (payload: SaveSelectionSnippetPayload) => void
+  onCreateReminderFromText?: (text: string) => void
   onFormatBrushModeChange?: (mode: 'off' | 'once' | 'locked') => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
@@ -594,6 +602,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       onOpenPluginCenter,
       onOpenSnippetPicker,
       onSaveSelectionAsSnippet,
+      onCreateReminderFromText,
       onFormatBrushModeChange,
       onToast
     },
@@ -994,11 +1003,13 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     const [replaceQuery, setReplaceQuery] = useState('')
     const [findCaseSensitive, setFindCaseSensitive] = useState(false)
     const [findWholeWord, setFindWholeWord] = useState(false)
+    const [findUseRegex, setFindUseRegex] = useState(false)
     const [findMatchInfo, setFindMatchInfo] = useState<{
       current: number
       total: number
       truncated?: boolean
       codeLine?: number
+      regexError?: string | null
     }>(EMPTY_FIND_MATCH_INFO)
     const findInputRef = useRef<HTMLInputElement | null>(null)
     const findBarRef = useRef<HTMLDivElement | null>(null)
@@ -1010,6 +1021,8 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     findCaseRef.current = findCaseSensitive
     const findWholeWordRef = useRef(findWholeWord)
     findWholeWordRef.current = findWholeWord
+    const findUseRegexRef = useRef(findUseRegex)
+    findUseRegexRef.current = findUseRegex
     const findMatchInfoRef = useRef(findMatchInfo)
     findMatchInfoRef.current = findMatchInfo
     const openLinkEditorRef = useRef<() => void>(() => {})
@@ -1038,7 +1051,8 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         scrollToMatch?: boolean,
         caseSensitive?: boolean,
         wholeWord?: boolean,
-        nearestFromPos?: number
+        nearestFromPos?: number,
+        useRegex?: boolean
       ) => void
     >(() => {})
 
@@ -2656,7 +2670,8 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         scrollToMatch = true,
         caseSensitive = findCaseRef.current,
         wholeWord = findWholeWordRef.current,
-        nearestFromPos?: number
+        nearestFromPos?: number,
+        useRegex = findUseRegexRef.current
       ) => {
         const view = getMountedEditorView(editor)
         if (!editor || !view) return
@@ -2665,6 +2680,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           activeIndex,
           caseSensitive,
           wholeWord,
+          useRegex,
           nearestFromPos
         })
         view.dispatch(tr)
@@ -2673,7 +2689,13 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         const current = total > 0 ? (state?.activeIndex ?? 0) + 1 : 0
         const active = total > 0 && state ? state.matches[state.activeIndex] : undefined
         const codeLine = active ? getActiveFindMatchCodeLine(editor.state.doc, active.from) : undefined
-        setFindMatchInfo({ current, total, truncated: Boolean(state?.truncated), codeLine })
+        setFindMatchInfo({
+          current,
+          total,
+          truncated: Boolean(state?.truncated),
+          codeLine,
+          regexError: state?.regexError ?? null
+        })
 
         if (scrollToMatch && active) {
           try {
@@ -2719,12 +2741,20 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       if (!editor || !view || !editor.isEditable) return
       flushPendingFindIfNeeded()
       const state = findHighlightPluginKey.getState(editor.state)
-      if (!state || state.matches.length === 0) return
+      if (!state || state.regexError || state.matches.length === 0) return
       const active = state.matches[state.activeIndex]
       if (!active) return
       const nextIdx = state.activeIndex
+      const matchedText = editor.state.doc.textBetween(active.from, active.to, '\n', ' ')
+      const replacement = resolveFindReplacement(
+        matchedText,
+        replaceQuery,
+        findUseRegexRef.current,
+        findCaseRef.current,
+        findQueryRef.current
+      )
       const tr = editor.state.tr
-        .insertText(replaceQuery, active.from, active.to)
+        .insertText(replacement, active.from, active.to)
         .setMeta('preventAutolink', true)
       view.dispatch(tr)
       dispatchFind(findQueryRef.current, nextIdx, true, findCaseRef.current, findWholeWordRef.current)
@@ -2735,14 +2765,24 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       if (!editor || !view || !editor.isEditable) return
       flushPendingFindIfNeeded()
       const state = findHighlightPluginKey.getState(editor.state)
-      if (!state || state.matches.length === 0) return
+      if (!state || state.regexError || state.matches.length === 0) return
       const count = state.matches.length
       const tr = editor.state.tr.setMeta('preventAutolink', true)
-      applyBatchedFindReplaceAll(tr, editor.state.doc, editor.state.schema, state.matches, replaceQuery)
+      const useRegex = findUseRegexRef.current
+      const replacer = useRegex
+        ? createFindReplacer(findQueryRef.current, replaceQuery, true, findCaseRef.current)
+        : replaceQuery
+      applyBatchedFindReplaceAll(
+        tr,
+        editor.state.doc,
+        editor.state.schema,
+        state.matches,
+        replacer
+      )
       view.dispatch(tr)
       dispatchFind(findQueryRef.current, 0, false, findCaseRef.current, findWholeWordRef.current)
       onToastRef.current(
-        `已替换 ${count.toLocaleString('zh-CN')} 处匹配（支持 ${formatShortcut('Mod+Z')} 一键撤销）`,
+        `已替换 ${count.toLocaleString('zh-CN')} 处匹配（支持 ${formatShortcut('Mod+Z')} 撤销）`,
         'success'
       )
     }, [editor, replaceQuery, dispatchFind, flushPendingFindIfNeeded])
@@ -3954,6 +3994,67 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
               }
             })
             return result.movedHeadingIndex
+          },
+          applyHeadingNumbering: (mode) => {
+            const view = getMountedEditorView(editor)
+            if (!editor || editor.isDestroyed || !editor.isEditable || !view) return 0
+            const { doc, schema } = editor.state
+            const items: Array<{
+              pos: number
+              level: number
+              fullText: string
+              firstText: string
+            }> = []
+            doc.descendants((n, pos) => {
+              if (n.type.name === 'heading') {
+                const firstChild = n.firstChild
+                items.push({
+                  pos,
+                  level: Number(n.attrs.level) || 1,
+                  fullText: n.textContent,
+                  firstText: firstChild?.isText && firstChild.text ? firstChild.text : ''
+                })
+                return false
+              }
+              return true
+            })
+            if (items.length === 0) return 0
+            const prefixes =
+              mode === 'apply' ? computeHeadingPrefixes(items.map((h) => h.level)) : null
+            const tr = editor.state.tr
+            let changed = 0
+            for (let i = items.length - 1; i >= 0; i--) {
+              const item = items[i]
+              const start = item.pos + 1
+              const { prefixLength: fullPrefixLen } = stripHeadingNumberPrefix(item.fullText)
+              // Only strip within the first text node so trailing inline marks (bold/code/link) stay untouched
+              const replaceLen =
+                fullPrefixLen > 0 && fullPrefixLen <= item.firstText.length ? fullPrefixLen : 0
+              const currentPrefix = item.firstText.slice(0, replaceLen)
+              const nextPrefix = mode === 'apply' ? prefixes![i] : ''
+              if (currentPrefix === nextPrefix) continue
+              if (nextPrefix) {
+                tr.replaceWith(start, start + replaceLen, schema.text(nextPrefix))
+              } else if (replaceLen > 0) {
+                tr.delete(start, start + replaceLen)
+              }
+              changed += 1
+            }
+            if (changed === 0) return 0
+            view.dispatch(tr)
+            flushSerializedMarkdown()
+            const { headings: nextHeadings, positions: nextPositions } = collectLiveDocHeadings(
+              editor.state.doc
+            )
+            lastEmittedHeadingsRef.current = {
+              noteId: loadedNoteIdRef.current,
+              items: nextHeadings
+            }
+            onHeadingsChangeRef.current?.(loadedNoteIdRef.current, nextHeadings)
+            requestAnimationFrame(() => {
+              rebuildHeadingOffsetCacheRef.current(nextPositions)
+            })
+            return changed
           }
         }
       },
@@ -4281,22 +4382,60 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                   >
                     <WholeWord className="w-3.5 h-3.5" strokeWidth={1.75} />
                   </IconButton>
-                  {findQuery.trim() && (
+                  <Button
+                    variant="plain"
+                    size="xs"
+                    type="button"
+                    pressed={findUseRegex}
+                    title={
+                      findUseRegex
+                        ? '正则表达式：已开启（支持 $1 / $2 分组替换）'
+                        : '使用正则表达式'
+                    }
+                    aria-label="使用正则表达式"
+                    onClick={() => {
+                      if (findDebounceTimerRef.current) {
+                        clearTimeout(findDebounceTimerRef.current)
+                        findDebounceTimerRef.current = null
+                      }
+                      const next = !findUseRegex
+                      setFindUseRegex(next)
+                      dispatchFind(
+                        findQuery,
+                        0,
+                        true,
+                        findCaseRef.current,
+                        findWholeWordRef.current,
+                        resolveNearestFindPos(),
+                        next
+                      )
+                    }}
+                    className="px-1.5 font-mono font-semibold"
+                  >
+                    .*
+                  </Button>
+                  {(findUseRegex ? findQuery.length > 0 : findQuery.trim().length > 0) && (
                     <span
                       title={
-                        findMatchInfo.codeLine
-                          ? `当前匹配位于代码块第 ${findMatchInfo.codeLine} 行`
-                          : undefined
+                        findMatchInfo.regexError
+                          ? findMatchInfo.regexError
+                          : findMatchInfo.codeLine
+                            ? `当前匹配位于代码块第 ${findMatchInfo.codeLine} 行`
+                            : undefined
                       }
                       className={`text-caption font-mono tabular-nums px-1 whitespace-nowrap ${
-                        findMatchInfo.total > 0 ? 'text-secondary' : 'text-danger'
+                        findMatchInfo.total > 0 && !findMatchInfo.regexError
+                          ? 'text-secondary'
+                          : 'text-danger'
                       }`}
                     >
-                      {findMatchInfo.total > 0
-                        ? `${findMatchInfo.current}/${findMatchInfo.total}${findMatchInfo.truncated ? '+' : ''}${
-                            findMatchInfo.codeLine ? ` · L${findMatchInfo.codeLine}` : ''
-                          }`
-                        : '无结果'}
+                      {findMatchInfo.regexError
+                        ? '正则有误'
+                        : findMatchInfo.total > 0
+                          ? `${findMatchInfo.current}/${findMatchInfo.total}${findMatchInfo.truncated ? '+' : ''}${
+                              findMatchInfo.codeLine ? ` · L${findMatchInfo.codeLine}` : ''
+                            }`
+                          : '无结果'}
                     </span>
                   )}
                   <span className="h-3.5 w-px bg-separator mx-0.5 shrink-0" aria-hidden="true" />
@@ -4443,6 +4582,19 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                       noteId: loadedNoteIdRef.current,
                       contentMd: md
                     })
+                  }
+                : undefined
+            }
+            onCreateReminder={
+              onCreateReminderFromText && !note.isDeleted && !note.isLocked && note.noteKind !== 'secret'
+                ? () => {
+                    if (!editor || editor.isDestroyed) return
+                    const { from, to, empty } = editor.state.selection
+                    if (empty) return
+                    const selectedText = editor.state.doc.textBetween(from, to, '\n', ' ').trim()
+                    if (!selectedText) return
+                    setBubblePos(null)
+                    onCreateReminderFromText(selectedText)
                   }
                 : undefined
             }
@@ -4670,7 +4822,16 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
               document.body
             )}
 
-          <BlockHandle editor={editor} editable={!note.isDeleted} disabled={note.isDeleted || Boolean(slashMenu || wikiMenu || linkPopover || bubblePos)} />
+          <BlockHandle
+            editor={editor}
+            editable={!note.isDeleted}
+            disabled={note.isDeleted || Boolean(slashMenu || wikiMenu || linkPopover || bubblePos)}
+            onCreateReminderFromText={
+              !note.isDeleted && !note.isLocked && note.noteKind !== 'secret'
+                ? onCreateReminderFromText
+                : undefined
+            }
+          />
           <SlashMenu menu={slashMenu} groups={slashGroups} menuRef={slashMenuElRef}
             renderIcon={(command) => command.icon} onSelect={executeSlashItem}
             onHoverIdx={(index) => setSlashMenu((previous) => previous ? { ...previous, activeIdx: index } : null)} />

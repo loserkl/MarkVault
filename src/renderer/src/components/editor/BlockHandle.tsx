@@ -3,14 +3,31 @@ import { createPortal } from 'react-dom'
 import type { Editor } from '@tiptap/core'
 import { Fragment, type Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { Selection, TextSelection } from '@tiptap/pm/state'
-import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, Trash2 } from 'lucide-react'
-import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu, useToast } from '../../ui'
+import {
+  ArrowDown,
+  ArrowDownToLine,
+  ArrowUp,
+  BellPlus,
+  CheckSquare,
+  Copy,
+  GripVertical,
+  Plus,
+  Trash2
+} from 'lucide-react'
+import { formatShortcut, IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu, useToast } from '../../ui'
 import { moveSibling } from '../../utils/blockOrder'
 import { computeBlockHandlePlacement } from '../../utils/blockHandleLayout'
 import { getMountedEditorView } from './blockKeymap'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { serializeProseMirrorSelectionToMarkdown } from './markdownBridge'
 import { commitFocusedNodeViewDraft } from './nodeViewDraft'
+import {
+  countTaskListStats,
+  createClearCompletedTasksTransaction,
+  createSortCompletedTasksTransaction,
+  findEnclosingTaskList,
+  sanitizeReminderPrefillTitle
+} from './taskListActions'
 
 interface BlockTarget {
   pos: number
@@ -119,11 +136,13 @@ function applyHandleTransform(
 export const BlockHandle = memo(function BlockHandle({
   editor,
   editable,
-  disabled
+  disabled,
+  onCreateReminderFromText
 }: {
   editor: Editor | null
   editable: boolean
   disabled: boolean
+  onCreateReminderFromText?: (text: string) => void
 }) {
   const [menu, setMenu] = useState<{ block: BlockTarget; anchor: HTMLButtonElement } | null>(null)
   const [indicator, setIndicator] = useState<{ left: number; top: number; width: number } | null>(null)
@@ -471,6 +490,68 @@ export const BlockHandle = memo(function BlockHandle({
           <MenuItem label="待办清单" onSelect={() => selectTextBlock(menu.block, (chain) => { chain.toggleTaskList().run() })}/>
           <MenuSeparator/>
           <MenuItem icon={<Plus size={14} strokeWidth={1.75} />} label="在下方插入块" onSelect={insertAfter}/>
+          {(() => {
+            const taskListTarget = editor
+              ? findEnclosingTaskList(editor.state.doc, menu.block.pos, menu.block.node)
+              : null
+            if (!taskListTarget) return null
+            const stats = countTaskListStats(taskListTarget.node)
+            return (
+              <>
+                <MenuItem
+                  icon={<ArrowDownToLine size={14} strokeWidth={1.75} />}
+                  label="已完成沉底"
+                  disabled={!stats.hasUnorderedCompleted}
+                  onSelect={() => {
+                    const view = getMountedEditorView(editor)
+                    if (!editor || !view || !isCurrent(menu.block)) return
+                    const target = findEnclosingTaskList(editor.state.doc, menu.block.pos, menu.block.node)
+                    if (!target) return
+                    const res = createSortCompletedTasksTransaction(editor.state, target.pos, target.node)
+                    if (!res) {
+                      toast({ kind: 'info', message: '已完成待办已在列表底部' })
+                      return
+                    }
+                    view.dispatch(res.tr)
+                    toast({
+                      kind: 'success',
+                      message: `已将 ${res.moved} 项已完成待办移至底部（支持 ${formatShortcut('Mod+Z')} 撤销）`
+                    })
+                  }}
+                />
+                <MenuItem
+                  icon={<CheckSquare size={14} strokeWidth={1.75} />}
+                  label={stats.checked > 0 ? `清理已完成（${stats.checked}）` : '清理已完成'}
+                  disabled={stats.checked === 0}
+                  onSelect={() => {
+                    const view = getMountedEditorView(editor)
+                    if (!editor || !view || !isCurrent(menu.block)) return
+                    const target = findEnclosingTaskList(editor.state.doc, menu.block.pos, menu.block.node)
+                    if (!target) return
+                    const res = createClearCompletedTasksTransaction(editor.state, target.pos, target.node)
+                    if (!res) return
+                    view.dispatch(res.tr)
+                    toast({
+                      kind: 'success',
+                      message: `已清理 ${res.removed} 项已完成待办（支持 ${formatShortcut('Mod+Z')} 撤销）`
+                    })
+                  }}
+                />
+              </>
+            )
+          })()}
+          {onCreateReminderFromText &&
+            ['taskItem', 'paragraph', 'heading', 'listItem'].includes(menu.block.node.type.name) &&
+            sanitizeReminderPrefillTitle(menu.block.node.textContent).length > 0 && (
+              <MenuItem
+                icon={<BellPlus size={14} strokeWidth={1.75} />}
+                label="设为提醒"
+                onSelect={() => {
+                  const text = sanitizeReminderPrefillTitle(menu.block.node.textContent)
+                  if (text) onCreateReminderFromText(text)
+                }}
+              />
+            )}
           {menu.block.node.type.name === 'heading' && (
             <MenuItem
               icon={<Copy size={14} strokeWidth={1.75} />}

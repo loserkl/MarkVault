@@ -37,6 +37,10 @@ import {
   findAutoTocBlockAtOffset,
   updateAutoTocInMarkdown
 } from '../../utils/toc'
+import {
+  transformMarkdownHeadingNumbering,
+  type HeadingNumberingMode
+} from '@shared/headingNumbering'
 
 export interface SplitCodeEditorHandle {
   focus: () => void
@@ -61,6 +65,7 @@ export interface SplitCodeEditorHandle {
   restoreCursorAnchor: (anchor: EditorCursorAnchor) => boolean
   insertMarkdownAtAnchor: (anchor: EditorCursorAnchor, md: string) => boolean
   moveSection: (headingIndex: number, direction: SectionMoveDirection) => number | null
+  applyHeadingNumbering: (mode: HeadingNumberingMode) => number
   insertOrUpdateToc: (
     mode: 'insert' | 'update',
     replaceFrom?: number,
@@ -83,6 +88,7 @@ interface SplitCodeEditorProps {
   onOpenPluginCenter?: () => void
   onOpenSnippetPicker?: (anchor: EditorCursorAnchor) => void
   onSaveSelectionAsSnippet?: (payload: SaveSelectionSnippetPayload) => void
+  onCreateReminderFromText?: (text: string) => void
   onFormatBrushModeChange?: (mode: 'off' | 'once' | 'locked') => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
@@ -104,6 +110,7 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
       onOpenPluginCenter,
       onOpenSnippetPicker,
       onSaveSelectionAsSnippet,
+      onCreateReminderFromText,
       onFormatBrushModeChange,
       onToast
     },
@@ -609,6 +616,19 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
           flushPendingEmitRef.current()
           return res.movedHeadingIndex
         },
+        applyHeadingNumbering: (mode) => {
+          const view = viewRef.current
+          if (!view || noteDeletedRef.current) return 0
+          const currentMd = view.state.doc.toString()
+          const res = transformMarkdownHeadingNumbering(currentMd, mode)
+          if (res.changed === 0) return 0
+          suppressSyncUntilRef.current = performance.now() + 450
+          view.dispatch({
+            changes: { from: 0, to: currentMd.length, insert: res.markdown }
+          })
+          flushPendingEmitRef.current()
+          return res.changed
+        },
         insertOrUpdateToc: (mode, replaceFrom, replaceTo) =>
           runSplitTocRef.current(mode, replaceFrom, replaceTo)
       }),
@@ -686,6 +706,19 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
                   if (!md) return
                   setSelectionBubble(null)
                   onSaveSelectionAsSnippet({ noteId: note.id, contentMd: md })
+                }
+              : undefined
+          }
+          onCreateReminder={
+            onCreateReminderFromText && !note.isDeleted && !note.isLocked && note.noteKind !== 'secret'
+              ? () => {
+                  const view = viewRef.current
+                  if (!view) return
+                  const { from, to } = view.state.selection.main
+                  const text = view.state.sliceDoc(from, to).trim()
+                  if (!text) return
+                  setSelectionBubble(null)
+                  onCreateReminderFromText(text)
                 }
               : undefined
           }

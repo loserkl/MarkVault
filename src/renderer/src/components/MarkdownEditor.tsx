@@ -33,6 +33,8 @@ import { shortcut } from '../data/shortcuts'
 import { resolveTagColor } from '../utils/tagColor'
 import { BootSplashReady } from '../utils/bootSplash'
 import { polishMarkdownTypography } from '@shared/textPolish'
+import type { HeadingNumberingMode } from '@shared/headingNumbering'
+import { sanitizeReminderPrefillTitle } from './editor/taskListActions'
 import { buildFolderHierarchy } from '../utils/folders'
 import { findMatchingHeadingIndex } from '@shared/wikiLinks'
 import {
@@ -194,7 +196,7 @@ interface MarkdownEditorProps {
   onRelockSession?: () => void
   onDuplicateNote: (noteId: string) => Promise<void>
   onSaveAsTemplate?: (noteId: string) => Promise<void>
-  onOpenNoteReminder?: () => void
+  onOpenNoteReminder?: (prefillTitle?: string) => void
   onDeleteNote: (noteId: string) => Promise<void>
   onAddTag: (noteId: string, tagName: string) => Promise<void>
   onRemoveTag: (noteId: string, tagId: string) => Promise<void>
@@ -2001,6 +2003,47 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     [lockStatus?.sessionUnlocked]
   )
 
+  const handleNumberHeadings = useCallback(
+    (mode: HeadingNumberingMode) => {
+      const cur = noteLatestRef.current
+      if (!cur || cur.isDeleted || viewModeRef.current === 'preview') return
+      if (cur.isLocked && (cur.lockedContentRedacted || !lockStatus?.sessionUnlocked)) {
+        return
+      }
+      const changed =
+        viewModeRef.current === 'edit'
+          ? (richRef.current?.applyHeadingNumbering(mode) ?? 0)
+          : (splitRef.current?.applyHeadingNumbering(mode) ?? 0)
+      if (changed === 0) {
+        onToastRef.current(
+          mode === 'apply' ? '当前标题编号已是最新' : '当前没有可清除的标题编号',
+          'info'
+        )
+        return
+      }
+      onToastRef.current(
+        mode === 'apply'
+          ? `已为 ${changed} 个标题自动编号（支持 ${formatShortcut('Mod+Z')} 撤销）`
+          : `已清除 ${changed} 个标题编号（支持 ${formatShortcut('Mod+Z')} 撤销）`,
+        'success'
+      )
+    },
+    [lockStatus?.sessionUnlocked]
+  )
+
+  const handleCreateReminderFromText = useCallback(
+    (rawText: string) => {
+      const cur = noteLatestRef.current
+      if (!cur || cur.isDeleted || cur.noteKind === 'secret' || cur.isLocked || !onOpenNoteReminder) {
+        return
+      }
+      const cleaned = sanitizeReminderPrefillTitle(rawText)
+      if (!cleaned) return
+      onOpenNoteReminder(cleaned)
+    },
+    [onOpenNoteReminder]
+  )
+
   const handleCopySectionContent = useCallback(
     (headingIndex: number) => {
       const cur = noteLatestRef.current
@@ -2191,9 +2234,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             )}
             backlinks={backlinks} onJumpHeading={handleJumpHeading} onMoveSection={handleMoveSection}
             onCopySectionContent={handleCopySectionContent} onCopySectionLink={handleCopySectionLink}
+            onNumberHeadings={handleNumberHeadings}
             onSelectNote={onSelectNote} onOpenWikiLink={onOpenWikiLink} onCopyWikiLink={onCopyWikiLink}
             onChangeFolder={onChangeFolder} onAddTag={onAddTag} onRemoveTag={onRemoveTag} onTogglePin={onTogglePin} onToggleFavorite={onToggleFavorite}
-            onOpenHistory={onOpenHistory} onOpenReminder={onOpenNoteReminder} onDuplicate={onDuplicateNote} onSaveTemplate={onSaveAsTemplate && !note?.isLocked ? onSaveAsTemplate : undefined} onDelete={onDeleteNote}
+            onOpenHistory={onOpenHistory} onOpenReminder={onOpenNoteReminder ? () => onOpenNoteReminder() : undefined} onDuplicate={onDuplicateNote} onSaveTemplate={onSaveAsTemplate && !note?.isLocked ? onSaveAsTemplate : undefined} onDelete={onDeleteNote}
             onClose={handleCloseInspector}
             relatedNotes={
               aiFlags.semanticIndex && note ? (
@@ -2876,6 +2920,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onOpenPluginCenter={onOpenPluginCenter}
                   onOpenSnippetPicker={handleOpenRichSnippetPicker}
                   onSaveSelectionAsSnippet={handleSaveSelectionAsSnippet}
+                  onCreateReminderFromText={onOpenNoteReminder ? handleCreateReminderFromText : undefined}
                   onFormatBrushModeChange={setFormatBrushMode}
                   onToast={onToast}
                 />
@@ -2900,6 +2945,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onOpenPluginCenter={onOpenPluginCenter}
                   onOpenSnippetPicker={handleOpenSplitSnippetPicker}
                   onSaveSelectionAsSnippet={handleSaveSelectionAsSnippet}
+                  onCreateReminderFromText={onOpenNoteReminder ? handleCreateReminderFromText : undefined}
                   onFormatBrushModeChange={setFormatBrushMode}
                   onToast={onToast}
                 />

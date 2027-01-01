@@ -20,6 +20,7 @@ import {
   Trash2
 } from 'lucide-react'
 import type { DailySummary, ReminderItem, ReminderMode } from '@shared/types'
+import { parseNaturalReminderInput } from '@shared/naturalTime'
 import { formatReminderRuleBadge } from '@shared/reminderSchedule'
 import {
   Button,
@@ -47,6 +48,7 @@ interface DailyHubModalProps {
   activeNoteId: string | null
   activeNoteTitle: string
   defaultLinkNote?: boolean
+  initialTitle?: string
   onClose: () => void
   onOpenNote: (noteId: string) => void
   onOpenDailyNote: () => void
@@ -66,6 +68,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
   activeNoteId,
   activeNoteTitle,
   defaultLinkNote = false,
+  initialTitle = '',
   onClose,
   onOpenNote,
   onOpenDailyNote,
@@ -132,7 +135,13 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
       return
     }
     setEditingItem(null)
-    if (defaultLinkNote && activeNoteId) {
+    const customTitle = initialTitle.trim()
+    if (customTitle) {
+      const hasNaturalTime = Boolean(parseNaturalReminderInput(customTitle, Date.now())?.matchedText)
+      setPrefillTitle(customTitle)
+      setPrefillRemindAt(hasNaturalTime ? null : Date.now() + 60 * 60_000)
+      setLinkCurrentOnCreate(Boolean(defaultLinkNote && activeNoteId))
+    } else if (defaultLinkNote && activeNoteId) {
       setPrefillTitle(`跟进《${activeNoteTitle || '当前笔记'}》`)
       setPrefillRemindAt(Date.now() + 60 * 60_000)
       setLinkCurrentOnCreate(true)
@@ -142,7 +151,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
       setLinkCurrentOnCreate(false)
     }
     setCreateResetKey((k) => k + 1)
-  }, [open, defaultLinkNote, activeNoteId, activeNoteTitle])
+  }, [open, defaultLinkNote, initialTitle, activeNoteId, activeNoteTitle])
 
   useEffect(() => {
     if (!open) return

@@ -15,6 +15,7 @@ import { usePref } from '../../utils/prefs'
 import { Button, DropdownSelect, EmptyState, IconButton, SegmentedControl, Skeleton, Switch, TagPill, TextField, Tooltip, useDelayedLoading, useToast } from '../../ui'
 import { OutlinePanel, type TocHeading } from './OutlinePanel'
 import type { SectionMoveDirection } from '../../utils/sectionMove'
+import type { HeadingNumberingMode } from '@shared/headingNumbering'
 
 interface InspectorProps {
   open?: boolean
@@ -29,6 +30,7 @@ interface InspectorProps {
   onMoveSection?: (headingIndex: number, direction: SectionMoveDirection) => void
   onCopySectionContent?: (headingIndex: number, heading: TocHeading) => void
   onCopySectionLink?: (heading: TocHeading) => void
+  onNumberHeadings?: (mode: HeadingNumberingMode) => void
   onSelectNote: (id: string) => void
   onOpenWikiLink: (title: string) => Promise<void>
   onCopyWikiLink?: (title: string) => void
@@ -268,7 +270,8 @@ export const InspectorPanel = memo(function InspectorPanel(props: InspectorProps
         canMoveSections={props.canMoveSections} onJumpHeading={props.onJumpHeading}
         onMoveSection={props.onMoveSection}
         onCopySectionContent={props.onCopySectionContent}
-        onCopySectionLink={props.onCopySectionLink} />}
+        onCopySectionLink={props.onCopySectionLink}
+        onNumberHeadings={props.onNumberHeadings} />}
       {tab === 'links' && (
         <div className="min-h-0 flex-1 overflow-y-auto mv-thin-scroll">
           <LinkList {...props} />

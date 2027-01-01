@@ -66,11 +66,15 @@ import {
   FolderOpen,
   Image as ImageIcon,
   Loader2,
+  ScanText,
   Sparkles,
   Workflow,
+  X,
   ZoomIn,
   ZoomOut
 } from 'lucide-react'
+import { copyNoteImageToClipboard, ocrNoteImageOffline } from '../../utils/noteImageActions'
+import { compileFindRegex, findMatchesInTextNode } from './findMatchEngine'
 import type { NoteSummary } from '@shared/types'
 import { formatRelativeTime } from '../../utils/format'
 import { LARGE_CODE_BLOCK_CLAMP_LINES } from '../../utils/largePasteGuard'
@@ -175,6 +179,8 @@ export interface FindPluginState {
   query: string
   caseSensitive: boolean
   wholeWord: boolean
+  useRegex: boolean
+  regexError: string | null
   activeIndex: number
   matches: Array<{ from: number; to: number }>
   truncated: boolean
@@ -183,7 +189,7 @@ export interface FindPluginState {
 
 export const MAX_FIND_MATCHES = 10_000
 const MAX_DECORATED_MATCHES = 500
-const WORD_CHAR_RE = /[A-Za-z0-9_]/
+const REGEX_SCAN_BUDGET_MS = 120
 
 export const findHighlightPluginKey = new PluginKey<FindPluginState>('mvFindHighlight')
 
@@ -232,43 +238,69 @@ function computeFindState(
   requestedIndex: number,
   caseSensitive = false,
   wholeWord = false,
+  useRegex = false,
   nearestFromPos?: number
 ): FindPluginState {
-  if (!query || !query.trim()) {
+  if (!query || (!useRegex && !query.trim())) {
     return {
       query: '',
       caseSensitive,
       wholeWord,
+      useRegex,
+      regexError: null,
       activeIndex: 0,
       matches: [],
       truncated: false,
       decorations: DecorationSet.empty
     }
   }
-  const needle = caseSensitive ? query : query.toLowerCase()
+
+  let compiledRegex: RegExp | null = null
+  if (useRegex) {
+    const compiled = compileFindRegex(query, caseSensitive)
+    if (compiled.error) {
+      return {
+        query,
+        caseSensitive,
+        wholeWord,
+        useRegex,
+        regexError: compiled.error,
+        activeIndex: 0,
+        matches: [],
+        truncated: false,
+        decorations: DecorationSet.empty
+      }
+    }
+    compiledRegex = compiled.regex
+  }
+
   const matches: Array<{ from: number; to: number }> = []
   let truncated = false
+  const deadlineMs = useRegex ? performance.now() + REGEX_SCAN_BUDGET_MS : undefined
 
   doc.descendants((node, pos) => {
     if (truncated) return false
     if (!node.isText || !node.text) return true
-    const raw = node.text
-    const hay = caseSensitive ? raw : raw.toLowerCase()
-    let idx = hay.indexOf(needle)
-    while (idx !== -1) {
-      if (matches.length >= MAX_FIND_MATCHES) {
-        truncated = true
-        return false
-      }
-      const endIdx = idx + needle.length
-      const beforeOk = !wholeWord || idx === 0 || !WORD_CHAR_RE.test(raw[idx - 1])
-      const afterOk = !wholeWord || endIdx >= raw.length || !WORD_CHAR_RE.test(raw[endIdx])
-      if (beforeOk && afterOk) {
-        matches.push({ from: pos + idx, to: pos + endIdx })
-        idx = hay.indexOf(needle, idx + Math.max(1, needle.length))
-      } else {
-        idx = hay.indexOf(needle, idx + 1)
-      }
+    const remaining = MAX_FIND_MATCHES - matches.length
+    if (remaining <= 0) {
+      truncated = true
+      return false
+    }
+    const found = findMatchesInTextNode(node.text, {
+      query,
+      caseSensitive,
+      wholeWord,
+      useRegex,
+      compiledRegex,
+      maxRemaining: remaining,
+      deadlineMs
+    })
+    for (const r of found.ranges) {
+      matches.push({ from: pos + r.start, to: pos + r.end })
+    }
+    if (found.truncated) {
+      truncated = true
+      return false
     }
     return true
   })
@@ -278,6 +310,8 @@ function computeFindState(
     query,
     caseSensitive,
     wholeWord,
+    useRegex,
+    regexError: null,
     activeIndex,
     matches,
     truncated,
@@ -296,6 +330,8 @@ export const FindHighlightExtension = Extension.create({
             query: '',
             caseSensitive: false,
             wholeWord: false,
+            useRegex: false,
+            regexError: null,
             activeIndex: 0,
             matches: [],
             truncated: false,
@@ -308,6 +344,7 @@ export const FindHighlightExtension = Extension.create({
                   activeIndex?: number
                   caseSensitive?: boolean
                   wholeWord?: boolean
+                  useRegex?: boolean
                   nearestFromPos?: number
                   refresh?: boolean
                 }
@@ -319,14 +356,18 @@ export const FindHighlightExtension = Extension.create({
                 meta.caseSensitive !== undefined ? meta.caseSensitive : prev.caseSensitive
               const nextWhole =
                 meta.wholeWord !== undefined ? meta.wholeWord : prev.wholeWord
+              const nextRegex =
+                meta.useRegex !== undefined ? meta.useRegex : prev.useRegex
               const canReuseMatches =
                 !meta.refresh &&
                 !tr.docChanged &&
                 nextQuery === prev.query &&
                 nextCase === prev.caseSensitive &&
                 nextWhole === prev.wholeWord &&
+                nextRegex === prev.useRegex &&
+                !prev.regexError &&
                 prev.matches.length > 0 &&
-                nextQuery.trim().length > 0
+                (nextRegex ? nextQuery.length > 0 : nextQuery.trim().length > 0)
               if (canReuseMatches) {
                 const activeIndex = resolveFindActiveIndex(
                   prev.matches,
@@ -345,6 +386,7 @@ export const FindHighlightExtension = Extension.create({
                 nextIndex,
                 nextCase,
                 nextWhole,
+                nextRegex,
                 meta.nearestFromPos
               )
             }
@@ -3031,6 +3073,8 @@ const createVaultImageView = (
   onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
 ): React.FC<NodeViewProps> => {
   const VaultImageView: React.FC<NodeViewProps> = React.memo(({
+    editor,
+    getPos,
     node,
     updateAttributes,
     deleteNode,
@@ -3051,11 +3095,20 @@ const createVaultImageView = (
     const [annotating, setAnnotating] = useState(false)
     const [captionDraft, setCaptionDraft] = useState(rawAlt)
     const [dragWidthPct, setDragWidthPct] = useState<number | null>(null)
+    const [copyingImg, setCopyingImg] = useState(false)
+    const [copiedImg, setCopiedImg] = useState(false)
+    const [ocrBusy, setOcrBusy] = useState(false)
+    const [ocrResult, setOcrResult] = useState<string | null>(null)
     const resizeCleanupRef = useRef<(() => void) | null>(null)
+    const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const mountedRef = useRef(true)
 
     useEffect(() => {
+      mountedRef.current = true
       return () => {
+        mountedRef.current = false
         resizeCleanupRef.current?.()
+        if (copyResetTimerRef.current) clearTimeout(copyResetTimerRef.current)
       }
     }, [])
 
@@ -3070,8 +3123,77 @@ const createVaultImageView = (
       setEditingCaption(false)
       setAnnotating(false)
       setDragWidthPct(null)
+      setCopiedImg(false)
+      setOcrBusy(false)
+      setOcrResult(null)
       resizeCleanupRef.current?.()
     }, [noteId])
+
+    const handleCopyImage = async (e: React.MouseEvent) => {
+      e.stopPropagation()
+      if (!resolvedSrc || copyingImg) return
+      setCopyingImg(true)
+      try {
+        const ok = await copyNoteImageToClipboard(resolvedSrc)
+        if (!mountedRef.current) return
+        if (ok) {
+          setCopiedImg(true)
+          if (copyResetTimerRef.current) clearTimeout(copyResetTimerRef.current)
+          copyResetTimerRef.current = setTimeout(() => {
+            if (mountedRef.current) setCopiedImg(false)
+          }, 1500)
+          onToast?.('已复制图片到剪贴板', 'success')
+        } else {
+          onToast?.('复制图片失败，请重试', 'error')
+        }
+      } catch (err) {
+        if (!mountedRef.current) return
+        onToast?.(err instanceof Error ? err.message : '复制图片失败', 'error')
+      } finally {
+        if (mountedRef.current) setCopyingImg(false)
+      }
+    }
+
+    const handleOfflineOcr = async (e: React.MouseEvent) => {
+      e.stopPropagation()
+      if (!resolvedSrc || ocrBusy) return
+      setOcrBusy(true)
+      try {
+        const text = await ocrNoteImageOffline(resolvedSrc)
+        if (!mountedRef.current) return
+        if (!text) {
+          setOcrResult(null)
+          onToast?.('未在图片中识别到文字', 'info')
+          return
+        }
+        setOcrResult(text)
+        onToast?.(`离线 OCR 已提取 ${text.length} 字并复制到剪贴板`, 'success')
+      } catch (err) {
+        if (!mountedRef.current) return
+        onToast?.(err instanceof Error ? err.message : '离线 OCR 识别失败', 'error')
+      } finally {
+        if (mountedRef.current) setOcrBusy(false)
+      }
+    }
+
+    const handleInsertOcrBelow = (e: React.MouseEvent) => {
+      e.stopPropagation()
+      if (!isEditable || !ocrResult?.trim() || editor.isDestroyed) return
+      const pos = typeof getPos === 'function' ? getPos() : undefined
+      if (typeof pos !== 'number') return
+      const { doc, schema } = editor.state
+      const paragraphType = schema.nodes.paragraph
+      if (!paragraphType) return
+      const $pos = doc.resolve(pos)
+      const insertPos = $pos.depth >= 1 ? $pos.after($pos.depth) : pos + node.nodeSize
+      const lines = ocrResult.split('\n').filter((line) => line.trim().length > 0)
+      if (lines.length === 0) return
+      const nodes = lines.map((line) => paragraphType.create(null, schema.text(line)))
+      const tr = editor.state.tr.insert(insertPos, nodes)
+      editor.view.dispatch(tr)
+      setOcrResult(null)
+      onToast?.(`已将识别结果插入图片下方（支持 ${formatShortcut('Mod+Z')} 撤销）`, 'success')
+    }
 
     useEffect(() => {
       if (!editingCaption) setCaptionDraft(rawAlt)
@@ -3242,6 +3364,42 @@ const createVaultImageView = (
                 variant="plain"
                 size="xs"
                 type="button"
+                aria-label="复制图片"
+                title="复制图片到剪贴板（可直接粘贴到微信 / 飞书）"
+                disabled={copyingImg}
+                onClick={(event) => void handleCopyImage(event)}
+              >
+                {copiedImg ? (
+                  <Check className="w-3 h-3 text-success" strokeWidth={2} />
+                ) : (
+                  <Copy className="w-3 h-3" strokeWidth={1.75} />
+                )}
+                <span>{copiedImg ? '已复制' : '复制'}</span>
+              </Button>
+              <Button
+                variant="plain"
+                size="xs"
+                type="button"
+                aria-label="离线 OCR 提取文字"
+                title="本地离线提取图片文字并复制到剪贴板（不消耗 AI 额度）"
+                disabled={ocrBusy}
+                onClick={(event) => void handleOfflineOcr(event)}
+              >
+                {ocrBusy ? (
+                  <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.75} />
+                ) : (
+                  <ScanText className="w-3 h-3" strokeWidth={1.75} />
+                )}
+                <span>{ocrBusy ? '识别中' : 'OCR'}</span>
+              </Button>
+            </span>
+          )}
+          {resolvedSrc && (
+            <span className="inline-flex items-center rounded-md p-0.5">
+              <Button
+                variant="plain"
+                size="xs"
+                type="button"
                 title="发送此图片给 AI 识图解读（将压缩至 1568px 并去除 EXIF）"
                 onClick={(event) => {
                   event.stopPropagation()
@@ -3392,6 +3550,60 @@ const createVaultImageView = (
                 {rawAlt}
               </span>
             )}
+          </span>
+        )}
+        {ocrResult && (
+          <span
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            className="block mt-2 p-2.5 rounded-lg border border-separator bg-elevated text-left shadow-xs select-text"
+          >
+            <span className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-hairline">
+              <span className="inline-flex items-center gap-1.5 text-caption font-medium text-secondary">
+                <ScanText className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                <span>离线 OCR 识别结果（已复制）</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Button
+                  variant="plain"
+                  size="xs"
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void copyTextToClipboard(ocrResult).then((ok) => {
+                      if (ok) onToast?.('已复制 OCR 文字', 'success')
+                    })
+                  }}
+                >
+                  <Copy className="w-3 h-3" strokeWidth={1.75} />
+                  <span>复制文字</span>
+                </Button>
+                {isEditable && (
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    type="button"
+                    onClick={handleInsertOcrBelow}
+                  >
+                    <span>插入下方</span>
+                  </Button>
+                )}
+                <IconButton
+                  size="xs"
+                  type="button"
+                  label="关闭 OCR 结果"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setOcrResult(null)
+                  }}
+                >
+                  <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+              </span>
+            </span>
+            <pre className="m-0 max-h-40 overflow-y-auto mv-thin-scroll whitespace-pre-wrap break-words font-sans text-footnote text-primary leading-relaxed">
+              {ocrResult}
+            </pre>
           </span>
         )}
         {annotating && isEditable && resolvedSrc && (
