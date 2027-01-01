@@ -30,7 +30,7 @@
 .mv-home-content {
   --mv-home-gap: 18px;
   --mv-home-card-gap: 16px;
-  --mv-home-split-cols: minmax(0, 60fr) minmax(0, 40fr);
+  --mv-home-split-cols: repeat(2, minmax(0, 1fr));
   --mv-home-triple-cols: repeat(3, minmax(0, 1fr));
   container: home-content / inline-size;
   zoom: var(--mv-home-zoom, 1);
@@ -401,7 +401,7 @@
 
 .mv-home-stats-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(220px, 1.05fr);
+  grid-template-columns: minmax(0, 1.05fr) minmax(200px, 0.95fr);
   align-items: stretch;
   gap: 16px;
   flex: 1;
