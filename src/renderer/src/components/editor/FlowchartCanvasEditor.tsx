@@ -4089,7 +4089,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
 
           <IconButton
             size="xs"
-            label={snapEnabled ? '关闭网格吸附（当前已开启）' : '开启网格吸附（默认丝滑自由拖拽）'}
+            label={snapEnabled ? '关闭网格吸附' : '开启网格吸附'}
             active={snapEnabled}
             onClick={() => setSnapEnabled((v) => !v)}
           >

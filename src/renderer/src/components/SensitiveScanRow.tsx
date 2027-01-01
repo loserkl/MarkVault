@@ -30,7 +30,7 @@ export const SensitiveScanRow: React.FC<{
       setFindings(list)
       setScanned(true)
       if (list.length === 0) {
-        onToast('纯本地体检完成：未发现含疑似明文密码的普通笔记', 'success')
+        onToast('扫描完成，未发现疑似敏感信息', 'success')
       }
     } catch {
       onToast('本地敏感信息扫描失败', 'error')
@@ -46,7 +46,7 @@ export const SensitiveScanRow: React.FC<{
         await window.api.updateNote(item.id, { noteKind: 'secret' })
         setFindings((prev) => prev.filter((f) => f.id !== item.id))
         onConverted?.(item.id)
-        onToast(`已将「${item.title}」转为专用密码文档，不会被 AI 识别`, 'success')
+        onToast(`已将「${item.title}」转为密码文档`, 'success')
       } catch (err) {
         onToast(err instanceof Error ? err.message : '转换失败', 'error')
       } finally {
@@ -62,7 +62,7 @@ export const SensitiveScanRow: React.FC<{
         <div className="min-w-0 flex-1">
           <div className="text-body font-medium text-primary">敏感信息体检</div>
           <p className="text-footnote text-tertiary mt-0.5">
-            纯本地正则扫描疑似明文密码、API 密钥、连接串或银行卡的普通笔记（不联网、不会发给 AI）
+            本地扫描普通笔记中的疑似密码、密钥或银行卡号，不联网也不发给 AI
           </p>
         </div>
         <Button
@@ -78,7 +78,7 @@ export const SensitiveScanRow: React.FC<{
 
       {scanned && findings.length === 0 && (
         <div className="rounded-lg border border-success/25 bg-success-soft/50 px-3 py-2 text-caption text-primary">
-          未检测到疑似明文密码的普通笔记。专用密码文档本身已完全隔离，不会被 AI 识别。
+          未发现疑似敏感信息。密码文档已独立隔离，不会被 AI 读取。
         </div>
       )}
 

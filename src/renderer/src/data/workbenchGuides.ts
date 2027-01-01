@@ -24,7 +24,7 @@ export function getWorkbenchGuideTopics(isMac: boolean): readonly WorkbenchGuide
       title: '插件右键设置全局快捷键',
       steps: [
         '右键任意插件卡片 →「设置快捷键」→「录制快捷键」按下组合键保存；点「停用快捷键」可随时解除。',
-        `「设置 → 快捷键」可集中查看绑定、一键切换统一前缀（推荐 ${prefixHint}）与排查按键冲突${isMac ? '，并支持开启高优先级引擎（CGEventTap）' : ''}。`
+        `「设置 → 快捷键」可统一查看绑定、切换前缀（推荐 ${prefixHint}）与检测按键冲突${isMac ? '，并支持开启增强快捷键监听' : ''}。`
       ]
     },
     {
@@ -32,8 +32,8 @@ export function getWorkbenchGuideTopics(isMac: boolean): readonly WorkbenchGuide
       shortLabel: '快捷键呼出/取消',
       title: '快捷键呼出与取消（二次按键行为）',
       steps: [
-        '任意应用中按一次全局快捷键呼出独立窗口；窗口聚焦（或置顶且鼠标在窗内）时再按同一键收起，被遮挡时先唤至最前不误关。',
-        '右键插件卡片 →「二次按快捷键」可单独选择「关闭插件」（默认释放内存）或「最小化窗口」（保留页面与编辑状态，下次瞬间恢复）。'
+        '在任意应用中按全局快捷键打开窗口；窗口聚焦时再按收起，被遮挡时先置前显示。',
+        '右键插件卡片 →「二次按快捷键」可选择「关闭插件」（释放内存）或「最小化窗口」（保留页面状态）。'
       ]
     },
     {
@@ -59,8 +59,8 @@ export function getWorkbenchGuideTopics(isMac: boolean): readonly WorkbenchGuide
       shortLabel: '结束后台进程',
       title: '结束后台插件进程与释放内存',
       steps: [
-        `网页插件默认点 × 即释放内存；开启地址栏⚡后台保活后点 × 仅隐藏，可按 ${forceCloseKey} 或点红色电源键彻底结束，也可在工作台右键带绿点的卡片「彻底关闭网页」。`,
-        '前往「设置 → 数据与备份 → 内存管理」可一键「关闭在线 Web」、点「清理缓存」销毁空闲后台插件进程（托盘右键也支持），或切换「省内存」策略加快回收。'
+        `网页插件默认关闭即释放内存；开启地址栏后台保活后仅隐藏，可按 ${forceCloseKey} 或点电源键结束，也可右键工作台卡片彻底关闭。`,
+        '前往「设置 → 数据与备份 → 内存管理」可一键关闭在线 Web、点「清理缓存」结束空闲后台插件进程，或切换内存策略。'
       ]
     }
   ] as const

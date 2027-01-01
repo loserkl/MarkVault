@@ -37,10 +37,10 @@ const TIER_ROWS: Array<{
   hint: string
 }> = [
   { tier: 'main', label: '主力对话', hint: '侧栏问答、内联改写、知识库回答、周报与流程图' },
-  { tier: 'fast', label: '快速模型', hint: '幽灵补全、精简/翻译、标题标签建议、提醒解析兜底' },
+  { tier: 'fast', label: '快速模型', hint: '输入补全、翻译润色与标题标签建议' },
   { tier: 'reasoning', label: '深度推理', hint: '方案评审、SQL 优化、日志根因诊断' },
   { tier: 'vision', label: '多模态识图', hint: '截图问 AI、OCR 原图识别、正文图片提取表格' },
-  { tier: 'image', label: 'AI 生图', hint: '配图创作、封面生成、Agent 自动配图（支持 DALL·E / GPT Image / Gemini Image / FLUX 等）' },
+  { tier: 'image', label: 'AI 生图', hint: '配图与封面生成' },
   { tier: 'embedding', label: '向量模型', hint: '语义知识库切块向量化与相关笔记推荐' }
 ]
 
@@ -274,14 +274,14 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
               <Bot className="w-4 h-4 text-accent" strokeWidth={1.75} />
               <span className="text-footnote font-semibold text-primary">AI 功能开关</span>
             </div>
-            <span className="text-caption text-tertiary">按需开启 · 关闭零占用</span>
+            <span className="text-caption text-tertiary">默认关闭，按需开启</span>
           </div>
           <div className="divide-y divide-hairline">
             <label className="px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
               <div className="min-w-0">
                 <div className="text-body font-medium text-primary">正文幽灵补全</div>
                 <div className="text-caption text-tertiary">
-                  输入停顿自动预测续写，按 Tab 接受（加锁笔记不触发）
+                  输入停顿时给出续写建议，按 Tab 采纳
                 </div>
               </div>
               <Switch
@@ -316,7 +316,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
               <div className="min-w-0">
                 <div className="text-body font-medium text-primary">自动标题与标签建议</div>
                 <div className="text-caption text-tertiary">
-                  新笔记满 200 字后生成候选标题与标签，仅点击采用
+                  笔记满 200 字后生成标题与标签建议
                 </div>
               </div>
               <Switch
@@ -331,7 +331,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
                 <div className="min-w-0">
                   <div className="text-body font-medium text-primary">语义知识库索引</div>
                   <div className="text-caption text-tertiary">
-                    本地向量混合检索与相关笔记推荐（空闲自动释放）
+                    启用语义检索与相关笔记推荐
                   </div>
                 </div>
                 <Switch
@@ -445,9 +445,9 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
 
             <label className="px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
               <div className="min-w-0">
-                <div className="text-body font-medium text-primary">助手工作台操作（工具调用）</div>
+                <div className="text-body font-medium text-primary">助手工作台操作</div>
                 <div className="text-caption text-tertiary">
-                  允许助手查阅笔记/目录/提醒，写入前先展示确认卡片且可撤销
+                  允许助手查阅笔记与提醒，修改前需确认
                 </div>
               </div>
               <Switch
@@ -487,9 +487,9 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
 
             <label className="px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
               <div className="min-w-0">
-                <div className="text-body font-medium text-primary">严格离线时放行本机环回</div>
+                <div className="text-body font-medium text-primary">离线模式允许本机模型</div>
                 <div className="text-caption text-tertiary">
-                  严格离线模式下允许连接 127.0.0.1 本地模型
+                  严格离线模式下允许连接本机模型（127.0.0.1）
                 </div>
               </div>
               <Switch
@@ -520,7 +520,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
                   <div className="min-w-0">
                     <div className="text-body font-medium text-primary">用量统计与月度预算</div>
                     <div className="text-caption text-tertiary">
-                      已统一汇总至 AI 中心的「用量与费用」账本
+                      在 AI 中心的「用量与费用」中查看
                     </div>
                   </div>
                 </div>

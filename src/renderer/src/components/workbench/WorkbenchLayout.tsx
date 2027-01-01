@@ -363,7 +363,7 @@ export const CodeBlockViewer: React.FC<{
         >
           <div className="sticky top-0 px-3.5 py-1 border-b border-separator/50 bg-list text-caption text-tertiary tabular-nums flex items-center justify-between gap-2">
             <span>
-              大结果极速模式 · {totalLineCount.toLocaleString()} 行
+              大文本预览 · {totalLineCount.toLocaleString()} 行
               {isTruncatedWrap ? `（换行模式已显示前 ${wrapLineLimit.toLocaleString()} 行，关闭换行可 60fps 虚拟滚动浏览全部）` : ''}
             </span>
           </div>

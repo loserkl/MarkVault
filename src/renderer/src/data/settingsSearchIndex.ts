@@ -68,7 +68,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     tab: 'general',
     tabLabel: '通用',
     sectionTitle: '启动与托盘',
-    label: '桌面悬浮球（圆形置顶小图标 / 透明度 / 贴边自动隐藏）',
+    label: '桌面悬浮球（大小 / 透明度 / 贴边隐藏）',
     aliases: ['悬浮球', '360', '小图标', '加速球', '浮球', '球', '置顶', '贴边', '透明', '透明度', 'opacity', 'orb'],
     controlSelector: 'button[aria-label="桌面悬浮球"]'
   },
@@ -104,7 +104,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     tab: 'appearance',
     tabLabel: '外观',
     sectionTitle: '软件背景图',
-    label: '自定义软件背景图（上传 / 替换 / 透明度与模糊度）',
+    label: '自定义背景图（透明度与模糊度）',
     aliases: ['背景', '背景图', '壁纸', '图片', '自定义背景', '磨砂', '模糊', 'wallpaper', 'background'],
     controlSelector: '[data-settings-bg-upload]'
   },
@@ -232,7 +232,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     tab: 'notifications',
     tabLabel: '提醒与通知',
     sectionTitle: '通知方式',
-    label: '操作轻提示频率（标准简短 / 精简静音）',
+    label: '操作轻提示频率',
     aliases: ['轻提示', '提示太多', 'toast', '静音', '通知', '精简', '减少提示'],
     controlSelector: '[aria-label="操作轻提示模式"] button'
   },
@@ -334,7 +334,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     tab: 'mcp',
     tabLabel: 'AI 外部通道',
     sectionTitle: '本地 MCP 通道',
-    label: '一键接入 Antigravity / CodeBuddy / WorkBuddy / Cursor / Trae / Codex',
+    label: '一键接入外部 AI 客户端',
     aliases: ['一键接入', 'mcp', 'claude', 'cursor', 'antigravity', 'codex', 'windsurf', 'workbuddy', 'codebuddy', 'trae', 'vscode', '自动配置'],
     controlSelector: '[data-guide-target="mcp-clients-grid"] button'
   },
@@ -381,7 +381,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     tab: 'about',
     tabLabel: '关于与隐私',
     sectionTitle: '软件更新',
-    label: '作者更新链接、热更新与版本回退',
+    label: '更新链接、热更新与版本回退',
     aliases: ['更新', '热更新', '版本', '升级', '回退', '更新源', '更新链接', 'http'],
     controlSelector: '[data-guide-target="update-feed-input"]'
   },

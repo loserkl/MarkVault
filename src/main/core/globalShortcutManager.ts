@@ -28,57 +28,57 @@ export interface GlobalShortcutDefinition {
 export const GLOBAL_SHORTCUT_DEFINITIONS: readonly GlobalShortcutDefinition[] = [
   {
     id: 'screenshotCapture',
-    label: '全局区域截图',
-    description: '任意软件界面冻结选区，支持标注、复制、贴屏与插笔记',
+    label: '区域截图',
+    description: '截取屏幕区域，支持标注、贴屏与复制',
     defaultKey: 'A',
     defaultAccelerator: 'Alt+Shift+A'
   },
   {
     id: 'toggleWidget',
     label: '桌面悬浮小工具',
-    description: '随时唤起或隐藏待办、闪念与番茄专注悬浮窗',
+    description: '显示或隐藏待办、闪念与专注悬浮窗',
     defaultKey: 'Space',
     defaultAccelerator: 'Alt+Shift+Space'
   },
   {
     id: 'quickSearch',
-    label: '唤起搜索与命令面板',
-    description: '从后台一键唤出 MarkVault 并打开全库检索',
+    label: '搜索与命令面板',
+    description: '打开全库搜索与命令面板',
     defaultKey: 'K',
     defaultAccelerator: 'Alt+Shift+K'
   },
   {
     id: 'newNote',
-    label: '后台快速新建笔记',
-    description: '从任意软件切入 MarkVault 并立即创建一篇新笔记',
+    label: '快速新建笔记',
+    description: '快速新建一篇笔记',
     defaultKey: 'N',
     defaultAccelerator: 'Alt+Shift+N'
   },
   {
     id: 'openJsonTool',
     label: '打开 JSON 工具',
-    description: '独立窗口直接呼出 JSON 格式化、修复与节点树工作台（不唤醒主窗口）',
+    description: '格式化、校验与结构树查看',
     defaultKey: 'J',
     defaultAccelerator: 'Alt+Shift+J'
   },
   {
     id: 'openSqlTool',
     label: '打开 SQL 转义工具',
-    description: '独立窗口直接呼出 SQL IN / 批量列转义工作台（不唤醒主窗口）',
+    description: 'SQL IN 与批量列转义',
     defaultKey: 'E',
     defaultAccelerator: 'Alt+Shift+E'
   },
   {
     id: 'openDevToolbox',
     label: '打开开发工具箱',
-    description: '独立窗口直接呼出时间戳、编解码、正则与文本 Diff 工具箱（不唤醒主窗口）',
+    description: '时间戳、编解码、正则与文本对比',
     defaultKey: 'U',
     defaultAccelerator: 'Alt+Shift+U'
   },
   {
     id: 'openClipboardHistory',
-    label: '打开剪贴板历史 (类 Win+V)',
-    description: '随时呼出后台自动记录的剪贴板历史，单击/回车即复制并返回原应用',
+    label: '打开剪贴板历史',
+    description: '查看并粘贴近期剪贴板记录',
     defaultKey: 'C',
     defaultAccelerator: 'Alt+Shift+C'
   }
@@ -284,6 +284,31 @@ export interface GlobalShortcutManagerDeps {
  * 跨平台全局快捷键注册、冲突检测与持久化管理类。
  * 作者：Xuesong Tang
  */
+export function formatPluginShortcutDescription(manifest: InstalledPluginRecord['manifest']): string {
+  const trimmed = manifest.description?.trim() ?? ''
+  if (trimmed.startsWith('本地 HTML 文件：')) {
+    return '打开本地 HTML 页面'
+  }
+  if (trimmed.startsWith('内嵌在线工具：') || (manifest.kind === 'web-tool' && !trimmed)) {
+    const candidate =
+      manifest.webUrl?.trim() ||
+      (trimmed.startsWith('内嵌在线工具：') ? trimmed.slice('内嵌在线工具：'.length).trim() : '')
+    if (/^file:\/\//i.test(candidate)) {
+      return '打开本地 HTML 页面'
+    }
+    if (candidate) {
+      try {
+        const parsed = new URL(candidate)
+        if (parsed.host) return `网页工具 · ${parsed.host}`
+      } catch {
+        // Fallback below when URL is malformed
+      }
+    }
+    return '打开网页工具'
+  }
+  return trimmed || '快速打开插件'
+}
+
 export class GlobalShortcutManager {
   private readonly filePath: string
   private readonly platform: NodeJS.Platform
@@ -377,7 +402,7 @@ export class GlobalShortcutManager {
         definitions.set(id, {
           id,
           label: `打开 ${manifest.name}`,
-          description: manifest.description?.trim() || '独立窗口直接呼出插件（不唤醒主窗口）',
+          description: formatPluginShortcutDescription(manifest),
           defaultKey: '',
           defaultAccelerator: ''
         })
@@ -661,7 +686,7 @@ export class GlobalShortcutManager {
         } else {
           const msg =
             this.platform === 'darwin'
-              ? '鼠标快捷键需开启「最高优先级引擎」并授权辅助功能'
+              ? '鼠标快捷键需开启「增强快捷键监听」并授权辅助功能'
               : this.platform === 'win32'
                 ? 'Windows 鼠标热键辅助进程未就绪'
                 : '当前系统暂不支持全局鼠标快捷键'

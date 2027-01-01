@@ -39,11 +39,11 @@ const PREFIX_OPTIONS: Array<{
   winHint?: string
   macOnly?: boolean
 }> = [
-  { prefix: 'Control+Alt', macLabel: '⌃⌥', winLabel: 'Ctrl+Alt', hint: '推荐零冲突', winHint: '默认推荐' },
-  { prefix: 'Command+Control', macLabel: '⌃⌘', winLabel: 'Ctrl+Win', hint: 'macOS 高优先级', macOnly: true },
+  { prefix: 'Control+Alt', macLabel: '⌃⌥', winLabel: 'Ctrl+Alt', hint: '推荐', winHint: '推荐' },
+  { prefix: 'Command+Control', macLabel: '⌃⌘', winLabel: 'Ctrl+Win', hint: '推荐组合', macOnly: true },
   { prefix: 'Control+Shift', macLabel: '⌃⇧', winLabel: 'Ctrl+Shift', hint: '单手组合' },
   { prefix: 'Alt+Shift', macLabel: '⌥⇧', winLabel: 'Alt+Shift', hint: '默认组合', winHint: '经典组合' },
-  { prefix: 'Command+Shift', macLabel: '⌘⇧', winLabel: 'Ctrl+Shift', hint: '同菜单键(抢前台)', macOnly: true }
+  { prefix: 'Command+Shift', macLabel: '⌘⇧', winLabel: 'Ctrl+Shift', hint: '易与系统键冲突', macOnly: true }
 ]
 
 export function useGlobalShortcuts(active: boolean) {
@@ -271,11 +271,11 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
       const next = await window.api.setGlobalShortcutsHighPriority(enabled)
       onStateChange(next)
       if (enabled && next.engine === 'event-tap') {
-        onToast?.('最高优先级引擎 (CGEventTap) 已开启，优先于 IDE/输入法/微信', 'success')
+        onToast?.('已开启增强快捷键监听', 'success')
       } else if (enabled && !next.accessibilityTrusted) {
-        onToast?.('请点击下方「授权辅助功能」完成授权后即可启用最高优先级引擎', 'info')
+        onToast?.('请先完成系统「辅助功能」授权', 'info')
       } else {
-        onToast?.('已切换回标准全局热键引擎', 'info')
+        onToast?.('已切换为标准快捷键监听', 'info')
       }
     } catch (err) {
       onToast?.(err instanceof Error ? err.message : String(err), 'error')
@@ -289,9 +289,9 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
       if (next.accessibilityTrusted) {
         const reclaimed = await window.api.reclaimGlobalShortcuts()
         onStateChange(reclaimed)
-        onToast?.('已检测到辅助功能授权，最高优先级引擎已激活', 'success')
+        onToast?.('辅助功能已授权，增强监听已生效', 'success')
       } else {
-        onToast?.('已打开系统「辅助功能」设置，请勾选 MarkVault 后回到本窗口即可自动生效', 'info')
+        onToast?.('已打开系统「辅助功能」设置，勾选 MarkVault 后自动生效', 'info')
       }
     } catch (err) {
       onToast?.(err instanceof Error ? err.message : String(err), 'error')
@@ -305,8 +305,8 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
       onStateChange(next)
       onToast?.(
         next.engine === 'event-tap'
-          ? '已重新将 CGEventTap 置顶抢占至事件链首位'
-          : '已重新注册并刷新全部全局快捷键',
+          ? '已重新刷新全局快捷键'
+          : '已刷新全部全局快捷键',
         'success'
       )
     } catch (err) {
@@ -339,7 +339,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
     try {
       const next = await window.api.resetGlobalShortcuts()
       onStateChange(next)
-      onToast?.('已恢复系统全局快捷键默认方案', 'success')
+      onToast?.('已恢复默认快捷键', 'success')
     } catch (err) {
       onToast?.(err instanceof Error ? err.message : String(err), 'error')
     }
@@ -360,20 +360,20 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
           <div className="flex flex-wrap items-center gap-1.5">
             <Globe size={13} strokeWidth={1.75} className="text-accent" />
             <h3 className="text-caption font-semibold text-primary">
-              全局快捷键（任意应用可用）
+              全局快捷键
             </h3>
             <span className="rounded-md bg-success-soft px-1.5 py-0.5 text-caption text-success">
               {activeCount}/{state.items.filter((i) => i.enabled).length} 已生效
             </span>
             {state.engine === 'event-tap' && (
               <span className="rounded-md bg-accent-soft px-1.5 py-0.5 text-caption text-accent">
-                最高优先级 CGEventTap
+                增强监听
               </span>
             )}
           </div>
           {onOpenSettings && (
             <Button variant="link" size="xs" onClick={onOpenSettings}>
-              优先级 / 自定义
+              自定义
             </Button>
           )}
         </div>
@@ -408,7 +408,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
         >
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <span className="text-caption font-semibold text-secondary tracking-wide">全局快捷键</span>
-            <span className="text-caption text-tertiary">后台运行时可在任意应用中呼出</span>
+            <span className="text-caption text-tertiary">在任意应用中按下即可触发</span>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-caption">
             <span className="inline-flex items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 font-medium text-success tabular-nums">
@@ -440,25 +440,25 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
                 <div className="min-w-0 flex-1 basis-[220px]">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-body font-medium text-primary">
-                      系统最高优先级引擎（CGEventTap）
+                      增强快捷键监听
                     </span>
                     {state.engine === 'event-tap' ? (
                       <span className="inline-flex items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 text-caption font-medium text-success">
                         <Zap size={11} strokeWidth={2} />
-                        高优先级运行中
+                        已生效
                       </span>
                     ) : state.highPriorityEnabled && !state.accessibilityTrusted ? (
                       <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-caption font-medium text-warning">
-                        待授权辅助功能
+                        待授权
                       </span>
                     ) : (
                       <span className="rounded-full bg-subtle px-2 py-0.5 text-caption text-tertiary">
-                        标准引擎
+                        标准模式
                       </span>
                     )}
                   </div>
                   <p className="mt-0.5 text-footnote text-tertiary">
-                    优先响应全局热键，避免被其他应用拦截
+                    减少与其他应用的快捷键冲突
                     {state.lastTriggered
                       ? ` · 最近触发：${state.lastTriggered.label}（${new Date(state.lastTriggered.at).toLocaleTimeString()}）`
                       : ''}
@@ -472,10 +472,10 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
                     icon={<RefreshCw size={12} strokeWidth={1.75} />}
                     onClick={() => void handleReclaim()}
                   >
-                    {reclaiming ? '重抢中…' : '重新抢占'}
+                    {reclaiming ? '刷新中…' : '刷新注册'}
                   </Button>
                   <Switch
-                    ariaLabel="启用 macOS 最高优先级快捷键引擎"
+                    ariaLabel="启用增强快捷键监听"
                     checked={state.highPriorityEnabled}
                     onChange={(checked) => void handleToggleHighPriority(checked)}
                   />
@@ -511,9 +511,9 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
           {/* Compact single-line prefix switcher row */}
           <div className="min-h-[52px] px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <div className="min-w-0 flex-1 basis-[180px]">
-              <div className="text-body font-medium text-primary">一键切换前缀</div>
+              <div className="text-body font-medium text-primary">统一修改前缀</div>
               <p className="mt-0.5 text-footnote text-tertiary">
-                {isMac ? '批量替换全部全局热键前缀（⇧ 为 Shift，推荐 ⌃⌥）' : '批量替换全部全局热键前缀（推荐 Ctrl+Alt）'}
+                {isMac ? '批量替换全局快捷键的修饰键前缀（推荐 ⌃⌥）' : '批量替换全局快捷键的修饰键前缀（推荐 Ctrl+Alt）'}
               </p>
             </div>
             <div
@@ -552,11 +552,11 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
             className="min-h-[48px] px-4 py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
           >
             <div className="min-w-0 flex-1 basis-[200px]">
-              <div className="text-body font-medium text-primary">按键拦截排查</div>
+              <div className="text-body font-medium text-primary">按键检测</div>
               <p className={`mt-0.5 text-footnote ${diagActive ? 'text-accent' : 'text-tertiary'}`}>
                 {diagActive
-                  ? diagText || '请按下组合键实时检测（按 Esc 结束）…'
-                  : diagText || '实时检查系统收到的按键，排查热键冲突或拦截'}
+                  ? diagText || '请按下组合键（按 Esc 结束）…'
+                  : diagText || '测试当前按下的组合键是否被正常识别'}
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
@@ -568,7 +568,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
                   icon={<RefreshCw size={12} strokeWidth={1.75} />}
                   onClick={() => void handleReclaim()}
                 >
-                  重新抢占
+                  刷新注册
                 </Button>
               )}
               <Button
@@ -678,7 +678,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
               <div className="space-y-2">
                 <div className="px-1 flex items-center justify-between gap-2">
                   <span className="text-caption font-semibold text-secondary tracking-wide">系统快捷键</span>
-                  <span className="text-caption text-tertiary">点击右侧键帽即可录制新组合</span>
+                  <span className="text-caption text-tertiary">点击快捷键重新录制</span>
                 </div>
                 <div className="mv-settings-group overflow-hidden">
                   {systemItems.map(renderShortcutRow)}
@@ -698,7 +698,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
                     </span>
                   </div>
                   <span className="text-caption text-tertiary">
-                    仅展示插件中心已启用的插件，录制时按 Backspace 可清除
+                    录制时按 Backspace 可清除
                   </span>
                 </div>
                 <div className="mv-settings-group overflow-hidden">

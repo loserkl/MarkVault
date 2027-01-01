@@ -437,7 +437,7 @@ export const SecretDocumentEditor: React.FC<SecretDocumentEditorProps> = ({
     if (!onConvertToStandard) return
     const ok = await confirm({
       title: '转为普通笔记？',
-      message: '转回普通笔记后将不再受密码文档硬隔离保护，内容可能进入全文检索或被 AI（经脱敏后）读取。确认转换？',
+      message: '转回普通笔记后将取消密码文档保护，内容可能参与全文检索。确认转换？',
       confirmText: '确认转换',
       destructive: true
     })

@@ -71,9 +71,9 @@ function isActivityMutation(item: McpBridgeActivityItem): boolean {
 }
 
 const PERMISSION_HINTS: Record<McpBridgePermissionMode, string> = {
-  'read-only': '仅查看目录、搜索与读取非加锁笔记',
-  'safe-write': '可读取、新建、追加、写每日总结与待办（不可覆盖旧文）',
-  'read-write': '允许完整读写与覆写非加锁笔记（删除需开启下方开关）'
+  'read-only': '仅允许查看目录、搜索与读取普通笔记',
+  'safe-write': '允许读取、新建与追加笔记，不可覆盖已有内容',
+  'read-write': '允许完整读写普通笔记'
 }
 
 const QUICK_DIALOG_EXAMPLES: ReadonlyArray<{ id: string; label: string; prompt: string }> = [
@@ -260,7 +260,7 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
       setStatus(next)
       const nextSnippets = await window.api.getMcpBridgeSnippets()
       setSnippets(nextSnippets)
-      onToast('已刷新密钥（已接入的 stdio 客户端自动无感续期）', 'success')
+      onToast('已刷新密钥', 'success')
     } catch (err) {
       onToast(formatIpcError(err), 'error')
     } finally {
@@ -402,7 +402,7 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
             3 步接入
           </span>
           <span className="text-micro text-tertiary">
-            无需安装 Node.js · 热更新与刷新密钥自动生效
+            仅本机通信，修改配置后自动生效
           </span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -476,8 +476,8 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
               <div className="text-caption text-tertiary mt-1 flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
                 <span>
-                  仅本机回环访问 · 密码文档与加锁笔记硬隔离 ·{' '}
-                  {status.allowDelete ? '软删除可从废纸篓恢复' : '默认禁止删除'}
+                  仅本机回环访问 · 密码文档与加锁笔记隔离 ·{' '}
+                  {status.allowDelete ? '删除将移入废纸篓' : '默认禁止删除'}
                 </span>
               </div>
             </div>
@@ -506,7 +506,7 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
               <div className="text-body font-medium text-primary">写入权限</div>
               <div className="text-caption text-tertiary mt-0.5">
                 {status.permissionMode === 'read-write' && status.allowDelete
-                  ? '允许完整读写、覆写及移入废纸篓（密码文档与加锁笔记仍不可删）'
+                  ? '允许完整读写及移入废纸篓，密码文档与加锁笔记不可删除'
                   : PERMISSION_HINTS[status.permissionMode]}
               </div>
             </div>
@@ -534,15 +534,15 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
                     status.allowDelete ? 'bg-danger/10 text-danger' : 'bg-subtle text-tertiary'
                   }`}
                 >
-                  移入废纸篓可恢复
+                  移入废纸篓
                 </span>
               </div>
               <div className="text-caption text-tertiary mt-0.5">
                 {status.permissionMode !== 'read-write'
-                  ? '需先将上方「写入权限」切至「完整读写」才可开启；密码文档与已加锁笔记始终不可删'
+                  ? '需先将写入权限切换为「完整读写」'
                   : status.allowDelete
-                    ? '已开启：外部 AI 可将普通笔记/目录移入废纸篓（100% 可恢复），密码文档与加锁笔记始终硬隔离'
-                    : '默认关闭；开启后允许外部 AI 整理清理旧笔记（仅移入废纸篓，密码文档与加锁笔记始终不可删）'}
+                    ? '允许将普通笔记或目录移入废纸篓，密码文档与加锁笔记不可删除'
+                    : '开启后允许将普通笔记或目录移入废纸篓'}
               </div>
             </div>
             <Switch
@@ -553,7 +553,7 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
                 void handleUpdateConfig(
                   { allowDelete },
                   allowDelete
-                    ? '已允许外部 AI 移入废纸篓（若 AI 工具未立即显示删除工具，重连 MCP 即可）'
+                    ? '已允许外部 AI 移入废纸篓'
                     : '已关闭外部 AI 删除权限'
                 )
               }
@@ -618,7 +618,7 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
             一键接入主流 AI 工具
           </span>
           <span className="text-micro text-tertiary">
-            安全合并配置，不覆盖原有 MCP 服务
+            自动合并配置，不影响原有 MCP 服务
           </span>
         </div>
         <div className="mv-settings-group overflow-hidden">
@@ -737,7 +737,7 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
             {snippetTab === 'prompt' && (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-caption text-secondary">
-                  选择默认目录（对话中随时可口头覆盖）：
+                  选择默认归档目录：
                 </span>
                 <div className="w-[240px] max-w-full">
                   <DropdownSelect

@@ -157,7 +157,7 @@ export const SETTINGS_GUIDES = {
     ['验证配置', '使用连接测试检查服务，再保存。写作助手将使用这里的模型。', '[data-guide-target="ai-test-connection"]'],
     ['调整写作风格', '根据需要设置生成温度和写作偏好。', '[data-guide-section="写作风格与人格"]']),
   mcp: guide('settings.mcp', 'AI 外部通道 (MCP)',
-    ['开启通道', '仅监听本机回环地址，密码文档与已加锁笔记默认硬隔离，无需安装系统 Node.js。', '[data-guide-section="本地 MCP 通道"]'],
+    ['开启通道', '仅监听本机回环地址，密码文档与加锁笔记自动隔离。', '[data-guide-section="本地 MCP 通道"]'],
     ['一键接入', '自动识别本机已安装的 Antigravity、Cursor、Claude Code、Codex 等工具并安全合并配置。', '[data-guide-target="mcp-clients-grid"]'],
     ['整理提示词', '复制预设整理提示词给外部 AI，每次对话结束后即可直接沉淀结构化笔记或今日小结。', '[data-guide-target="mcp-snippets"]']),
   sync: guide('settings.sync', '同步设置',
@@ -182,7 +182,7 @@ export const SETTINGS_GUIDES = {
   about: guide('settings.about', '关于与隐私',
     ['软件信息', '查看当前版本、平台、作者与当前仓库路径。', '[data-guide-section="关于 MarkVault"]'],
     ['手动更新', '默认关闭更新；填入作者提供的 HTTP(S) 链接后即可检查并一键热更新。', '[data-guide-section="软件更新"]'],
-    ['隐私与断网', '开启严格离线模式拦截一切外网请求，或实时核验本次会话的外网审计日志。', '[data-guide-section="隐私与网络透明"]'])
+    ['隐私与断网', '开启严格离线模式拦截外部网络请求，或查看本次会话的网络请求记录。', '[data-guide-section="隐私与网络透明"]'])
 }
 
 export const INSIGHTS_GUIDES = {

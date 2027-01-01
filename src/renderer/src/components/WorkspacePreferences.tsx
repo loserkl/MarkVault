@@ -58,7 +58,7 @@ export function GeneralPreferences() {
       <PreferenceRow label="称呼" description="用于首页问候">
         <input className="mv-pref-input" aria-label="称呼" placeholder="如：小唐" value={nickname} maxLength={40} onChange={(event) => setNickname(event.target.value)} />
       </PreferenceRow>
-      <PreferenceRow label="启动时打开" description="冷启动生效，后台常驻时保持上次页面">
+      <PreferenceRow label="启动时打开" description="重新启动应用后生效">
         <SegmentedControl label="启动时打开" value={startup} onChange={setStartup} options={[{ value: 'home', label: '首页' }, { value: 'editor', label: '上次的页面' }]} />
       </PreferenceRow>
       <PreferenceRow label="默认新建位置">
@@ -166,7 +166,7 @@ export function EditorPreferences() {
       ))}
       <SwitchPreferenceRow
         label="超大图片粘贴自动压缩"
-        description="超过 1.5 MB 的 PNG/JPG 自动转为高清 WebP，GIF/SVG 原样保留"
+        description="超过 1.5 MB 的 PNG / JPG 自动转为 WebP"
         checked={compressLargeImages}
         onChange={setCompressLargeImages}
       />

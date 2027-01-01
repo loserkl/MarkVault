@@ -617,7 +617,7 @@ export const Sheet: React.FC<SheetProps> = ({
                   {!standaloneCtx?.standalone && popoutPluginId && (
                     <IconButton
                       size="xs"
-                      label="在独立窗口打开（脱离主窗口自由悬浮）"
+                      label="在独立窗口打开"
                       onClick={() => {
                         void window.api?.openPluginWindow?.(popoutPluginId)
                         onClose()

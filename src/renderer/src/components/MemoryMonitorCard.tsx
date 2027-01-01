@@ -156,7 +156,7 @@ export function MemoryMonitorCard({ active, onToast }: MemoryMonitorCardProps) {
           </div>
         </div>
         <p className="mt-2 text-caption text-tertiary leading-relaxed">
-          「清理缓存」会同时结束后台空闲隐藏的插件窗口进程并回收缓存；开启⚡后台保活的在线 Web / 本地 HTML 运行时可在此一键关闭，或在工作台右键带绿点的插件卡片单独结束。
+          「清理缓存」会同时结束后台空闲隐藏的插件窗口进程；后台保活的网页工具可在此统一关闭，或在工作台右键卡片单独结束。
         </p>
         <div id={detailsId} hidden={!detailsOpen} className="mt-2 rounded-md bg-subtle px-3 py-2">
           <div className="flex flex-wrap items-center justify-between gap-1.5">

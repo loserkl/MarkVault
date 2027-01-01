@@ -1076,7 +1076,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
         shortName: customShortName.trim() || name.slice(0, 6),
         version: '1.0.0',
         author: '我的在线工具',
-        description: customDesc.trim() || `内嵌在线工具：${webUrl}`,
+        description: customDesc.trim() || `网页工具 · ${parsedUrl.host}`,
         icon: 'sparkles',
         category: 'developer',
         kind: 'web-tool',
@@ -1171,9 +1171,11 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
         }
         nextUrl = parsedUrl.toString()
         nextDesc =
-          manifest.description && manifest.description.startsWith('内嵌在线工具：')
-            ? `内嵌在线工具：${nextUrl}`
-            : manifest.description || `内嵌在线工具：${nextUrl}`
+          manifest.description &&
+          (manifest.description.startsWith('内嵌在线工具：') ||
+            manifest.description.startsWith('网页工具 · '))
+            ? `网页工具 · ${parsedUrl.host}`
+            : manifest.description || `网页工具 · ${parsedUrl.host}`
       }
       const nextShortName = editingWebEntry.shortName.trim() || nextName.slice(0, 6)
       const updated = await onInstallManifest({
@@ -1186,12 +1188,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       })
       if (updated !== false) {
         setEditingWebEntry(null)
-        onToast?.(
-          editingWebEntry.isLocalHtml
-            ? `已保存本地 HTML 入口「${nextName}」（原有 ID、排序与启停状态已保留）`
-            : `已保存网页入口「${nextName}」（原有 ID、排序与启停状态已保留）`,
-          'success'
-        )
+        onToast?.(`已保存「${nextName}」`, 'success')
       }
     } finally {
       setSavingWebEntry(false)

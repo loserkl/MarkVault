@@ -203,7 +203,7 @@ export const WebhookChannelsSection: React.FC<WebhookChannelsSectionProps> = ({ 
           <div className="min-w-0 flex-1">
             <div className="text-body font-medium text-primary">群机器人推送</div>
             <div className="text-caption text-secondary mt-0.5">
-              支持提醒到期自动推送，也可在笔记右上角分享菜单一键发送当前笔记。地址与密钥经系统安全加密存储，遵循「严格离线模式」。
+              支持到期提醒推送与笔记分享，配置经系统加密存储。
             </div>
           </div>
           {!draft && (
@@ -223,7 +223,7 @@ export const WebhookChannelsSection: React.FC<WebhookChannelsSectionProps> = ({ 
           <div className="px-4 py-4 text-footnote text-tertiary">正在加载群机器人配置…</div>
         ) : channels.length === 0 && !draft ? (
           <div className="px-4 py-4 text-footnote text-tertiary">
-            尚未配置群机器人。添加飞书、钉钉或企业微信自定义机器人即可接收到期提醒与笔记推送。
+            尚未配置群机器人，可添加飞书、钉钉或企业微信自定义机器人。
           </div>
         ) : (
           channels.length > 0 && (

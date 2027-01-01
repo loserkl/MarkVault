@@ -501,7 +501,7 @@ function slicePreviewCodeHeadTail(
     totalLines > 5 && omittedLines > 0
       ? `中间 ${omittedLines.toLocaleString('zh-CN')} 行`
       : `中间 ${omittedChars.toLocaleString('zh-CN')} 字符`
-  const marker = `\n\n··· 已省略${omitDesc}以保持极速预览（数据完整无损，点右上角「复制」可复制全部） ···\n\n`
+  const marker = `\n\n··· 已折叠${omitDesc}（内容完整，点右上角「复制」可复制全部） ···\n\n`
   return {
     previewCode: tailPart ? `${headPart}${marker}${tailPart}\n` : `${headPart}\n`,
     omittedLines,
@@ -679,7 +679,7 @@ function getPreviewMarkdownIt(): MarkdownIt {
         lineCount > 5 && omittedLines > 0
           ? `省略中间 ${omittedLines.toLocaleString('zh-CN')} 行 / 共 ${lineCount.toLocaleString('zh-CN')} 行`
           : `省略中间 ${omittedChars.toLocaleString('zh-CN')} 字符 / 共 ${code.length.toLocaleString('zh-CN')} 字符`
-      truncNoticeHtml = `<div class="code-card-trunc-notice">超大代码块极速预览：已展示首尾内容（${omitSummary}）· 原文完整无损，点右上角「复制」可复制全部</div>`
+      truncNoticeHtml = `<div class="code-card-trunc-notice">内容较长，已展示首尾部分（${omitSummary}）· 点右上角「复制」可复制全部</div>`
     } else if (
       lang &&
       lang !== 'text' &&

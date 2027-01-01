@@ -1599,7 +1599,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         { id: 'general', label: '通用', subtitle: '启动行为、称呼与笔记安全', group: '工作台', icon: SlidersHorizontal },
         { id: 'appearance', label: '外观', subtitle: '主题配色、强调色与界面密度', group: '工作台', icon: Palette },
         { id: 'editor', label: '编辑器', subtitle: '排版字号、默认视图与写作辅助', group: '工作台', icon: PenLine },
-        { id: 'shortcuts', label: '快捷键', subtitle: '全局热键与应用内快捷键', group: '工作台', icon: Keyboard },
+        { id: 'shortcuts', label: '快捷键', subtitle: '全局与应用内快捷键', group: '工作台', icon: Keyboard },
         { id: 'notifications', label: '提醒与通知', subtitle: '通知弹窗与新建提醒默认值', group: '工作台', icon: Bell }
       ]
     },
@@ -1608,7 +1608,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       items: [
         { id: 'sync', label: '同步', subtitle: 'Git 远程仓库、同步策略与日志', group: '连接', icon: GitBranch },
         { id: 'ai', label: 'AI 模型', subtitle: '模型档案、接口密钥与提示词', group: '连接', icon: Sparkles },
-        { id: 'mcp', label: 'AI 外部通道', subtitle: 'MCP 一键接入 Antigravity / CodeBuddy / WorkBuddy / Cursor 等', group: '连接', icon: PlugZap }
+        { id: 'mcp', label: 'AI 外部通道', subtitle: '通过 MCP 连接外部 AI 工具', group: '连接', icon: PlugZap }
       ]
     },
     {
@@ -2057,10 +2057,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         !autoLaunch
                           ? '正在读取系统登录项状态…'
                           : !autoLaunch.supported
-                            ? '仅打包安装的 macOS / Windows 应用支持系统开机自启动'
+                            ? '仅安装版应用支持开机自启动'
                             : autoLaunch.isPortableWindows
-                              ? '登录系统后自动启动 MarkVault（便携版绑定当前 .exe 路径，移动文件位置后需重新开关一次）'
-                              : '登录系统后自动启动 MarkVault，随时使用全局快捷键与桌面小组件'
+                              ? '登录系统后自动启动（移动程序位置后需重新开启）'
+                              : '登录系统后自动启动 MarkVault'
                       }
                       checked={Boolean(autoLaunch?.openAtLogin)}
                       disabled={!autoLaunch || !autoLaunch.supported || autoLaunchSaving}
@@ -2072,8 +2072,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         ariaLabel="开机自启时静默到托盘"
                         description={
                           appConfig.platform === 'darwin'
-                            ? '开机自动启动时不弹出主窗口，常驻顶部菜单栏'
-                            : '开机自动启动时不弹出主窗口，常驻右下角系统托盘'
+                            ? '启动后不显示主窗口，常驻顶部菜单栏'
+                            : '启动后不显示主窗口，常驻系统托盘'
                         }
                         checked={Boolean(autoLaunch.openAsHidden)}
                         disabled={!autoLaunch.supported || autoLaunchSaving}
@@ -2084,7 +2084,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <SwitchSettingsRow
                         label="关闭主窗口时最小化到托盘"
                         ariaLabel="关闭主窗口时最小化到托盘"
-                        description="点击窗口右上角关闭按钮后继续在系统托盘运行，以便响应截图与快捷插件"
+                        description="关闭窗口后留在系统托盘继续运行"
                         checked={keepInTrayOnClose}
                         onChange={(checked) => void handleToggleKeepInTray(checked)}
                       />
@@ -2205,7 +2205,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         />
                         <SettingsRow
                           label="操作轻提示"
-                          description="控制复制、保存等界面轻提示的弹出频率（撤销、警告与错误始终保留）"
+                          description="控制保存、复制等提示的出现频率"
                           control={
                             <SegmentedControl
                               size="sm"
@@ -2213,8 +2213,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               value={toastVerbosity}
                               onChange={setToastVerbosity}
                               options={[
-                                { value: 'standard', label: '标准（简短）' },
-                                { value: 'quiet', label: '精简静音' }
+                                { value: 'standard', label: '标准' },
+                                { value: 'quiet', label: '精简' }
                               ]}
                             />
                           }
@@ -2273,7 +2273,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         />
                         <SettingsRow
                           label="稍后提醒"
-                          description="只延后这一次，不打乱后续间隔节奏"
+                          description="仅延后当前这一次提醒"
                           control={
                             <div className="w-32">
                               <DropdownSelect
@@ -2296,7 +2296,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         />
                         <SettingsRow
                           label="默认生效时段"
-                          description="超出时段自动顺延至下一个生效窗口"
+                          description="超出时段时顺延至下一个生效时段"
                           control={
                             <div className="flex items-center gap-1.5">
                               <div className="w-24">
@@ -2327,7 +2327,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         />
                         <div className="px-4 py-3 space-y-2.5">
                           <div className="px-3 py-2 rounded-lg bg-accent-soft text-footnote text-accent">
-                            更改默认值只影响新建提醒。每条提醒创建或编辑时均可单独调整。
+                            仅影响之后新建的提醒，已有提醒不受影响。
                           </div>
                           <Button
                             variant="link"
@@ -2475,7 +2475,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <div className="min-w-0 flex-1">
                             <div className="text-body font-medium text-primary">自定义软件背景图</div>
                             <p className="text-footnote text-tertiary mt-0.5">
-                              可随时上传或替换 PNG / JPG / WebP 图片作为主界面与插件背景；不上传则保持主题默认纯净底色。
+                              上传图片作为界面背景，支持 PNG / JPG / WebP
                             </p>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
@@ -2554,7 +2554,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
                                 <div className="min-w-0">
                                   <div className="text-footnote font-medium text-primary">背景显示强度</div>
-                                  <div className="text-caption text-tertiary">数值越高背景越清晰，越低越接近柔和磨砂</div>
+                                  <div className="text-caption text-tertiary">调整背景图的可见程度</div>
                                 </div>
                                 <label className="flex items-center gap-3 text-caption shrink-0">
                                   <Slider
@@ -2577,7 +2577,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
                                 <div className="min-w-0">
                                   <div className="text-footnote font-medium text-primary">背景模糊度</div>
-                                  <div className="text-caption text-tertiary">浅瓷/留白壁纸建议 0px，照片类壁纸可适当增加柔和模糊</div>
+                                  <div className="text-caption text-tertiary">适当增加模糊度可提升文字可读性</div>
                                 </div>
                                 <label className="flex items-center gap-3 text-caption shrink-0">
                                   <Slider
@@ -2602,7 +2602,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         ) : (
                           <div className="flex items-center gap-3 rounded-xl border border-dashed border-separator bg-chrome/40 px-4 py-3 text-footnote text-tertiary">
                             <ImageIcon className="w-4 h-4 shrink-0 text-tertiary" strokeWidth={1.75} />
-                            <span>当前未设置背景图，使用主题默认纯净表面（支持随时上传或一键恢复）</span>
+                            <span>当前使用主题默认背景</span>
                           </div>
                         )}
                       </div>
@@ -3180,7 +3180,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <SettingsGroup title="空间清理">
                     <SettingsRow
                       label="清理未引用图片"
-                      description={`检测到 ${stats.orphanAttachmentCount} 个孤儿附件（${formatBytes(stats.orphanAttachmentBytes)}）`}
+                      description={`发现 ${stats.orphanAttachmentCount} 个未引用图片（${formatBytes(stats.orphanAttachmentBytes)}）`}
                       control={
                         <Button
                           variant="secondary"
@@ -3554,7 +3554,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               <div className="space-y-1.5 pt-0.5">
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-caption text-tertiary">
-                                    常用与推荐模型（点击选用，星标固定到 AI 顶栏快切）：
+                                    常用与推荐模型（点击切换，星标固定到顶栏）：
                                   </span>
                                   {hasUnpinnedPreset && (
                                     <Button
@@ -3920,7 +3920,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       label="版本"
                       description={
                         updateStatus?.runningHotBundle
-                          ? `热更新生效中（内置底座 v${updateStatus.builtinVersion}）`
+                          ? `热更新生效中（内置 v${updateStatus.builtinVersion}）`
                           : 'Markdown 笔记应用'
                       }
                       control={
@@ -3990,19 +3990,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       label="更新状态"
                       description={
                         !updatePrefs.customFeedUrl && updateStatus?.phase !== 'ready-to-restart'
-                          ? '默认关闭更新，不会主动联网检查；需填入作者主动提供的 HTTP(S) 链接后才能更新'
+                          ? '未配置更新链接，不会主动联网检查'
                           : updateStatus?.phase === 'checking'
-                            ? '正在连接作者更新链接检查新版本…'
+                            ? '正在检查新版本…'
                             : updateStatus?.phase === 'downloading'
                               ? `正在下载热更新包 (${updateStatus.downloadPercent ?? 0}%)…`
                               : updateStatus?.phase === 'verifying'
-                                ? '正在校验 Ed25519 数字签名与 SHA-256 哈希…'
+                                ? '正在校验更新包签名…'
                                 : updateStatus?.phase === 'installing'
-                                  ? '正在原子解压并安装新版本…'
+                                  ? '正在安装更新…'
                                   : updateStatus?.phase === 'ready-to-restart'
                                     ? `新版本 v${updateStatus.latestVersion || ''} 已安装就绪，重启后生效`
                                     : updateStatus?.phase === 'available-hot'
-                                      ? `发现新版本 v${updateStatus.latestVersion || ''}，支持约 ${formatBytes(updateStatus.bundleSizeBytes || 0)} 签名热更新`
+                                      ? `发现新版本 v${updateStatus.latestVersion || ''}（${formatBytes(updateStatus.bundleSizeBytes || 0)}）`
                                       : updateStatus?.phase === 'available-full'
                                         ? updateStatus.fullUpdateReason === 'previous-boot-failed'
                                           ? `发现新版本 v${updateStatus.latestVersion || ''}（上次热更新已自动回退，可重试热更新）`
@@ -4011,7 +4011,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                           ? `已是最新版本${updateStatus.lastCheckedAt ? ` · 上次检查 ${formatDateTime(updateStatus.lastCheckedAt)}` : ''}`
                                           : updateStatus?.phase === 'error'
                                             ? '检查或下载更新失败'
-                                            : '已配置作者更新链接，可点击手动检查更新'
+                                            : '已配置更新链接，可手动检查更新'
                       }
                       control={
                         updateStatus?.phase === 'ready-to-restart' ? (
@@ -4062,7 +4062,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             </span>
                           </div>
                           <span className="text-caption text-tertiary">
-                            Ed25519 签名校验 · 自动防崩溃回退
+                            已签名校验
                           </span>
                         </div>
                         {updateStatus.releaseNotes && (
@@ -4150,10 +4150,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                         <p className="text-footnote text-secondary leading-relaxed">
                           {updateStatus.fullUpdateReason === 'previous-boot-failed'
-                            ? '检测到该版本上次热更新后启动异常并已自动回退。你可以直接重试热更新，或前往下载完整安装包覆盖安装（笔记与快捷键均保留）。'
+                            ? '上次热更新启动异常并已自动回退，可重试热更新或下载新版安装包覆盖安装，笔记与设置均会保留。'
                             : updateStatus.fullUpdateReason === 'no-hot-bundle'
-                              ? '该版本暂未提供增量热更新包，请使用新版安装包覆盖安装，笔记与快捷键将自动保留。'
-                              : '此版本包含底层运行环境（Electron / SQLite 原生模块）升级，无法热更新，请使用新版安装包直接覆盖安装，笔记数据将自动保留。'}
+                              ? '当前版本需使用新版安装包覆盖安装，笔记与设置均会保留。'
+                              : '当前版本包含底层运行环境升级，请下载新版安装包覆盖安装，笔记与设置均会保留。'}
                         </p>
                         {updateStatus.releaseNotes && (
                           <div className="text-footnote text-secondary whitespace-pre-wrap leading-relaxed bg-window/80 border border-separator rounded-lg px-3 py-2 max-h-36 overflow-y-auto mv-thin-scroll select-text">
@@ -4196,11 +4196,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                     <div className="px-4 py-3 space-y-2.5">
                       <div className="space-y-0.5">
-                        <div className="text-body font-medium text-primary">作者更新链接（HTTP / HTTPS）</div>
+                        <div className="text-body font-medium text-primary">更新链接</div>
                         <div className="text-footnote text-tertiary">
                           {updatePrefs.customFeedUrl
-                            ? '仅在手动检查或你主动开启自动检查时访问此链接，清除后立即关闭更新'
-                            : '请粘贴作者主动发送的 http:// 或 https:// 更新链接（markvault-update.json）'}
+                            ? '仅在检查更新时访问此链接，清除后关闭更新'
+                            : '输入 HTTP 或 HTTPS 更新链接（markvault-update.json）'}
                         </div>
                       </div>
                       <TextField
@@ -4241,7 +4241,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {updatePrefs.customFeedUrl && (
                       <SwitchSettingsRow
                         label="启动时自动检查此链接"
-                        description="默认关闭；仅在你主动开启时，联网启动才会静默检查上方更新链接"
+                        description="开启后在启动时检查上方更新链接"
                         checked={updatePrefs.autoCheckEnabled}
                         onChange={(checked) => void handleToggleAutoCheck(checked)}
                       />
@@ -4268,7 +4268,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <div className="flex items-start gap-2 text-footnote text-secondary min-w-0 flex-1">
                           <AlertCircle className="w-4 h-4 text-warning shrink-0 mt-0.5" strokeWidth={1.75} />
                           <span>
-                            检测到当前安装的底座版本较老（v{updateStatus.builtinVersion}），老版启动器在重启时可能偶发误回退热更新。建议覆盖安装一次最新版安装包（笔记、设置与快捷键均保留）。
+                            当前安装包版本较旧（v{updateStatus.builtinVersion}），建议覆盖安装最新版安装包，笔记与设置均会保留。
                           </span>
                         </div>
                       </div>
@@ -4277,12 +4277,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   <SettingsGroup title="隐私与网络透明">
                     <SwitchSettingsRow
-                      label="严格离线模式（完全断网）"
+                      label="严格离线模式"
                       ariaLabel="严格离线模式"
                       description={
                         networkAudit?.strictOfflineMode
-                          ? '已生效：底层已拦截全部外网请求（含更新检查、Git 同步、AI、网页工具与页面外链），笔记与本地工具完全不受影响'
-                          : '开启后将在应用底层拦截一切外部网络连接，可彻底断网安心使用，需要同步或更新时再临时关闭'
+                          ? '已开启，拦截所有外部网络请求，本地写作与工具不受影响'
+                          : '开启后拦截所有外部网络连接，需要同步或使用在线功能时可关闭'
                       }
                       checked={Boolean(networkAudit?.strictOfflineMode)}
                       disabled={togglingOffline}
@@ -4291,7 +4291,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         networkAudit?.strictOfflineMode ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-caption font-medium bg-success-soft text-success whitespace-nowrap">
                             <WifiOff className="w-3 h-3" strokeWidth={2} />
-                            已断网保护
+                            已开启
                           </span>
                         ) : undefined
                       }
@@ -4352,10 +4352,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           />
                           <div className="space-y-1">
                             <div className="text-footnote font-medium text-success">
-                              本次运行至今 0 次外部网络请求
+                              本次运行尚无外部网络请求
                             </div>
                             <p className="text-caption text-secondary leading-relaxed">
-                              MarkVault 无账号、无埋点、无后台上报；仅在你主动检查更新、Git 同步、调用 AI 或打开网页工具时才发起联网，并实时记录在此处供随时核验。
+                              仅在检查更新、Git 同步、调用 AI 或打开网页工具时发起网络请求，并记录在此处。
                             </p>
                           </div>
                         </div>
@@ -4409,7 +4409,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       )}
 
                       <p className="text-caption text-tertiary leading-relaxed">
-                        注：审计记录仅保存在当前内存会话中（退出即清空），URL 查询参数与令牌已自动脱敏；macOS 屏幕录制/辅助功能权限可完全拒绝，不影响核心写作功能。
+                        记录仅保留在本次会话中，退出后清空，链接参数与令牌已自动脱敏。
                       </p>
                     </div>
                   </SettingsGroup>
@@ -4423,7 +4423,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onClick={() => setTechDetailsOpen((v) => !v)}
                     className="mv-keyboard-focus w-full h-10 px-4 flex items-center justify-between text-body font-medium text-primary hover:bg-subtle/70 active:bg-subtle transition-colors select-none focus-visible:-outline-offset-2"
                   >
-                    <span>技术架构与完整功能说明</span>
+                    <span>技术信息</span>
                     <ChevronRight
                       className="w-4 h-4 text-secondary mv-chevron"
                       data-open={techDetailsOpen}

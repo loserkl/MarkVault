@@ -97,7 +97,7 @@ export const FloatingOrbSettingsRows: React.FC<FloatingOrbSettingsRowsProps> = (
     <>
       <OrbSwitchRow
         label="桌面悬浮球"
-        description="始终置顶显示在桌面（跨窗口与全屏可见）；单击展开快捷面板，双击打开主窗口，右键可调节透明或隐藏悬浮球"
+        description="置顶显示在桌面，单击展开面板，双击打开主窗口"
         checked={Boolean(status?.open)}
         onChange={(checked) =>
           void update({ enabled: checked }, checked ? '已显示桌面悬浮球' : '已隐藏桌面悬浮球')
@@ -109,7 +109,7 @@ export const FloatingOrbSettingsRows: React.FC<FloatingOrbSettingsRowsProps> = (
             <div className="min-w-0 flex-1">
               <div className="text-body font-medium text-primary">悬浮球大小</div>
               <p className="text-footnote text-tertiary mt-0.5">
-                拖动滑块自由调节（{ORB_MIN_SIZE}px – {ORB_MAX_SIZE}px），右键悬浮球也可快速切换
+                调整悬浮球尺寸
               </p>
             </div>
             <div className="flex items-center gap-2.5 shrink-0">
@@ -144,7 +144,7 @@ export const FloatingOrbSettingsRows: React.FC<FloatingOrbSettingsRowsProps> = (
             <div className="min-w-0 flex-1">
               <div className="text-body font-medium text-primary">悬浮球透明度</div>
               <p className="text-footnote text-tertiary mt-0.5">
-                拖动滑块调节（{Math.round(ORB_MIN_OPACITY * 100)}% – {Math.round(ORB_MAX_OPACITY * 100)}%），悬停时自动轻微提亮便于操作
+                调整静置时的不透明度
               </p>
             </div>
             <div className="flex items-center gap-2.5 shrink-0">
@@ -177,7 +177,7 @@ export const FloatingOrbSettingsRows: React.FC<FloatingOrbSettingsRowsProps> = (
           </div>
           <OrbSwitchRow
             label="悬浮球贴边自动隐藏"
-            description="拖到屏幕左右边缘时自动半贴边收起，鼠标移近再滑出"
+            description="拖至屏幕左右边缘时自动收起，鼠标移近滑出"
             checked={Boolean(status.autoDockEdge)}
             onChange={(checked) => void update({ autoDockEdge: checked })}
           />

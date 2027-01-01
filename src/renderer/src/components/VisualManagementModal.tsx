@@ -388,7 +388,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
     try {
       const next = await window.api.reclaimGlobalShortcuts()
       setShortcuts(next)
-      onToast('已重新抢占并刷新全部全局快捷键', 'success')
+      onToast('已刷新全部全局快捷键', 'success')
     } catch (err) {
       onToast(`刷新热键失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     } finally {
@@ -1095,7 +1095,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                   <div className="flex items-center gap-2 flex-wrap">
                     <Keyboard className="w-4 h-4 text-accent" strokeWidth={1.75} />
                     <span className="text-callout font-semibold text-primary">
-                      系统全局热键矩阵（{activeShortcutCount}/{enabledShortcutCount} 已生效）
+                      全局快捷键（{activeShortcutCount}/{enabledShortcutCount} 已生效）
                     </span>
                     <span
                       className={`px-1.5 py-0.5 rounded-sm text-caption font-medium ${
@@ -1104,7 +1104,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                           : 'bg-subtle text-tertiary'
                       }`}
                     >
-                      {shortcuts.engine === 'event-tap' ? 'CGEventTap 最高优先级' : '标准全局引擎'}
+                      {shortcuts.engine === 'event-tap' ? '增强监听' : '标准模式'}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -1115,7 +1115,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                       icon={<RefreshCw className="w-3 h-3" strokeWidth={1.75} />}
                       onClick={() => void handleReclaimShortcuts()}
                     >
-                      重新抢占
+                      刷新注册
                     </Button>
                     <Button
                       variant="plain"
