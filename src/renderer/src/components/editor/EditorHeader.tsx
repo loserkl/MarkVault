@@ -328,11 +328,9 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
 
       <div role="group" aria-label="笔记工具" onMouseDown={(e) => e.preventDefault()} className="mv-toolbar-actions">
         <div className="mv-editor-inspection-actions">
-          {canEdit && (
-            <IconButton label="查找与替换" shortcut={shortcut('find')} onClick={onOpenFind}>
-              <Search className="w-4 h-4" strokeWidth={1.75} />
-            </IconButton>
-          )}
+          <IconButton label={canEdit ? '查找与替换' : '页内查找'} shortcut={shortcut('find')} onClick={onOpenFind}>
+            <Search className="w-4 h-4" strokeWidth={1.75} />
+          </IconButton>
           {onToggleAiPanel && (
             <AiToolbarMenu
               showAiPanel={showAiPanel}

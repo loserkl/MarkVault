@@ -266,6 +266,7 @@ const NoteTitleInput = React.memo(function NoteTitleInput({
   noteId,
   title,
   disabled,
+  readOnly = false,
   inputRef,
   onChangeTitle,
   onEnter
@@ -273,6 +274,7 @@ const NoteTitleInput = React.memo(function NoteTitleInput({
   noteId: string
   title: string
   disabled: boolean
+  readOnly?: boolean
   inputRef: React.RefObject<HTMLTextAreaElement | null>
   onChangeTitle: (value: string, noteId?: string) => void
   onEnter: () => void
@@ -334,14 +336,18 @@ const NoteTitleInput = React.memo(function NoteTitleInput({
     }
   }, [noteId, flushTitle])
 
+  const isTitleLocked = disabled || readOnly
+
   return (
     <textarea
       rows={1}
       ref={inputRef}
       aria-label="笔记标题"
-      disabled={disabled}
+      readOnly={isTitleLocked}
+      tabIndex={isTitleLocked ? -1 : undefined}
       value={localTitle}
       onChange={(e) => {
+        if (isTitleLocked) return
         const next = e.target.value.replace(/[\r\n]+/g, ' ')
         localTitleRef.current = next
         setLocalTitle(next)
@@ -352,8 +358,12 @@ const NoteTitleInput = React.memo(function NoteTitleInput({
           onChangeRef.current(next, ownedNoteIdRef.current)
         }, 180)
       }}
-      onBlur={(e) => flushTitle(e.currentTarget.value)}
+      onBlur={(e) => {
+        if (isTitleLocked) return
+        flushTitle(e.currentTarget.value)
+      }}
       onKeyDown={(e) => {
+        if (isTitleLocked) return
         if (e.nativeEvent.isComposing || e.keyCode === 229) return
         if (e.key === 'Enter') {
           e.preventDefault()
@@ -362,7 +372,9 @@ const NoteTitleInput = React.memo(function NoteTitleInput({
         }
       }}
       placeholder="无标题笔记"
-      className="mv-document-title block w-full resize-none bg-transparent placeholder:text-tertiary focus:outline-none select-text"
+      className={`mv-document-title block w-full resize-none bg-transparent placeholder:text-tertiary focus:outline-none select-text ${
+        readOnly ? 'cursor-default' : ''
+      }`}
     />
   )
 })
@@ -815,13 +827,15 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   const pendingScrollRatioRef = useRef<number | null>(null)
 
   const isRichMode = viewMode === 'edit'
+  const usesRichSurface = viewMode === 'edit' || viewMode === 'preview'
+  const isReadOnly = Boolean(note?.isDeleted || viewMode === 'preview')
   const viewModeRef = useRef<EditorViewMode>(viewMode)
   viewModeRef.current = viewMode
   const prevViewModeRef = useRef<EditorViewMode>(viewMode)
 
   const captureCurrentScrollRatio = useCallback(() => {
     let ratio = 0
-    if (viewMode === 'edit' && richRef.current) {
+    if (usesRichSurface && richRef.current) {
       ratio = richRef.current.getScrollRatio()
     } else if (viewMode === 'split' && splitRef.current) {
       ratio = splitRef.current.getScrollRatio()
@@ -831,19 +845,24 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       ratio = max > 0 ? Math.max(0, Math.min(1, el.scrollTop / max)) : 0
     }
     pendingScrollRatioRef.current = ratio > 0.01 ? ratio : null
-  }, [viewMode])
+  }, [usesRichSurface, viewMode])
 
   const handleViewModeChangeWithScroll = useCallback(
     (nextMode: EditorViewMode) => {
       if (nextMode === viewMode) return
-      captureCurrentScrollRatio()
+      const switchingWithinRich =
+        (viewMode === 'edit' && nextMode === 'preview') ||
+        (viewMode === 'preview' && nextMode === 'edit')
+      if (!switchingWithinRich) {
+        captureCurrentScrollRatio()
+      }
       onViewModeChange(nextMode)
     },
     [viewMode, captureCurrentScrollRatio, onViewModeChange]
   )
 
   const setContentScrollRatio = useCallback((ratio: number): boolean => {
-    if (viewMode === 'edit') {
+    if (usesRichSurface) {
       if (!richRef.current) return false
       richRef.current.setScrollRatio(ratio)
       return true
@@ -964,7 +983,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       getSelectedText: () => {
         const cur = noteRef.current
         if (!cur || cur.isDeleted) return null
-        if (isRichMode) return richRef.current?.getSelectedText() ?? null
+        if (usesRichSurface) return richRef.current?.getSelectedText() ?? null
         if (viewMode === 'split') return splitRef.current?.getSelectedText() ?? null
         return null
       },
@@ -974,7 +993,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     return () => {
       editorHandleRef.current = null
     }
-  }, [editorHandleRef, isRichMode, note?.id, note?.isDeleted, onChangeContent, viewMode, captureCurrentScrollRatio, openInlineAiBar])
+  }, [editorHandleRef, isRichMode, usesRichSurface, note?.id, note?.isDeleted, onChangeContent, viewMode, captureCurrentScrollRatio, openInlineAiBar])
 
   useEffect(() => {
     if (showAiPanel) {
@@ -1121,7 +1140,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
 
   const headings = useMemo<TocHeading[]>(() => {
     if (!note || !showOutline) return []
-    if (viewMode === 'edit') {
+    if (usesRichSurface) {
       if (richHeadingsState.noteId === note.id) return richHeadingsState.items
       return extractHeadingsFromMarkdown(note.contentMd || '')
     }
@@ -1130,7 +1149,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   }, [
     note,
     showOutline,
-    viewMode,
+    usesRichSurface,
     richHeadingsState,
     previewHeadingsState
   ])
@@ -1219,7 +1238,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     (h: TocHeading, idxOverride?: number) => {
       const idx = idxOverride ?? headings.findIndex((item) => item.id === h.id)
       if (idx >= 0) setActiveHeadingIdx(idx)
-      if (isRichMode && idx >= 0) {
+      if (usesRichSurface && idx >= 0) {
         richRef.current?.jumpToHeadingIndex(idx)
         return
       }
@@ -1233,7 +1252,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         splitRef.current?.jumpToLine(h.line)
       }
     },
-    [headings, isRichMode, viewMode]
+    [headings, usesRichSurface, viewMode]
   )
 
   // Jump to a wiki link or AI citation once the target note is loaded and rendered.
@@ -2176,9 +2195,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   const handleCopyMarkdownCb = useCallback(() => { void handleCopyMarkdown() }, [handleCopyMarkdown])
   const handleCopyRichTextCb = useCallback((theme?: PublishTheme) => { void handleCopyRichText(theme) }, [handleCopyRichText])
   const handleOpenFindCb = useCallback(() => {
-    if (isRichMode) richRef.current?.openFind()
+    if (usesRichSurface) richRef.current?.openFind()
     else splitRef.current?.openFind()
-  }, [isRichMode])
+  }, [usesRichSurface])
   const handleJumpToEdgeCb = useCallback(
     (edge: 'start' | 'end') => setContentScrollRatio(edge === 'start' ? 0 : 1),
     [setContentScrollRatio]
@@ -2481,6 +2500,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             noteId={note.id}
             title={note.title}
             disabled={note.isDeleted}
+            readOnly={isReadOnly}
             inputRef={titleRef}
             onChangeTitle={onChangeTitle}
             onEnter={handleTitleEnter}
@@ -2489,7 +2509,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
           <div className="mv-document-meta mt-3 flex items-center flex-wrap gap-x-2 gap-y-1.5 text-footnote text-tertiary">
             <DropdownSelect
               ariaLabel="选择所属文件夹"
-              disabled={note.isDeleted}
+              readOnly={isReadOnly}
               value={note.folderId || ''}
               options={folderOptions}
               searchable={folders.length >= 6}
@@ -2509,10 +2529,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             {note.tags.map((tag) => (
               <TagPill key={tag.id} tag={tag}
                 onSelect={onSelectTag ? () => onSelectTag(tag.id) : undefined}
-                onRemove={!note.isDeleted ? () => void onRemoveTag(note.id, tag.id) : undefined} />
+                onRemove={!isReadOnly ? () => void onRemoveTag(note.id, tag.id) : undefined} />
             ))}
 
-            {!note.isDeleted &&
+            {!isReadOnly &&
               (addingTag ? (
                 <div className="relative inline-flex items-center">
                   <input
@@ -2615,7 +2635,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
               ))}
           </div>
 
-          {aiFlags.autoTitleTags && !note.isDeleted && (
+          {aiFlags.autoTitleTags && !isReadOnly && (
             <React.Suspense fallback={null}>
               <AiTitleTagSuggestionBar
                 enabled={aiFlags.autoTitleTags}
@@ -2643,6 +2663,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     note?.title,
     autoTagContentMd,
     note?.isDeleted,
+    isReadOnly,
     note?.folderId,
     updatedAtLabel,
     note?.tags,
@@ -2970,12 +2991,13 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
           >
             <FeatureBoundary fallback={<LaunchLoadingOverlay title="正在打开笔记" subtitle="" delayMs={180} compact />}>
               <BootSplashReady ready={workspaceVisible} isPreparing={isPageGuidePreparing} />
-              {viewMode === 'edit' && (
+              {viewMode !== 'split' && (
                 <RichMarkdownEditor
                   ref={handleRichRef}
                   note={note}
                   isDark={isDark}
-                  showFormatBar={showFormatBar}
+                  readOnly={viewMode === 'preview'}
+                  showFormatBar={showFormatBar && viewMode === 'edit'}
                   heading={documentHeading}
                   noteTitles={vaultNoteTitles}
                   typewriterMode={typewriterMode}
@@ -3035,14 +3057,13 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                 />
               )}
 
-              {viewMode !== 'edit' && (
+              {viewMode === 'split' && (
                 <PreviewPane
                   ref={previewPaneRef}
                   note={note}
                   active={workspaceVisible}
                   isDark={isDark}
-                  isSplit={viewMode === 'split'}
-                  heading={viewMode === 'preview' ? documentHeading : undefined}
+                  isSplit={true}
                   noteTitles={vaultNoteTitles}
                   previewRef={previewRef}
                   trackActiveHeading={showOutline}

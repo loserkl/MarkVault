@@ -19,6 +19,7 @@ interface DropdownSelectProps {
   onChange: (value: string) => void
   placeholder?: string
   disabled?: boolean
+  readOnly?: boolean
   searchable?: boolean
   searchPlaceholder?: string
   size?: 'xs' | 'sm' | 'md'
@@ -60,6 +61,7 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
   onChange,
   placeholder = '请选择',
   disabled = false,
+  readOnly = false,
   searchable = false,
   searchPlaceholder = '搜索选项…',
   size = 'md',
@@ -119,28 +121,41 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
     ? SIZE_CLASSES[size].replace(/\brounded-\S+\s*/g, '').trim()
     : SIZE_CLASSES[size]
 
+  const isInteractive = !disabled && !readOnly
+
   return (
     <>
       <button
         ref={btnRef}
         type="button"
         disabled={disabled}
-        title={title}
+        aria-disabled={readOnly || disabled || undefined}
+        tabIndex={readOnly ? -1 : undefined}
+        title={readOnly ? undefined : title}
         aria-label={ariaLabel}
-        aria-haspopup="listbox"
-        aria-expanded={open}
+        aria-haspopup={readOnly ? undefined : 'listbox'}
+        aria-expanded={readOnly ? undefined : open}
         onMouseDown={(e) => {
+          if (!isInteractive) return
           e.preventDefault()
           e.stopPropagation()
         }}
         onClick={(e) => {
+          if (!isInteractive) return
           e.stopPropagation()
           if (!open) setQuery('')
           setOpen(!open)
         }}
+        onKeyDown={(e) => {
+          if (!isInteractive && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault()
+          }
+        }}
         className={`mv-keyboard-focus inline-flex items-center whitespace-nowrap font-medium transition-[color,background-color,border-color,box-shadow] disabled:opacity-40 disabled:pointer-events-none select-none ${fieldWidthClass} ${
           sizeClass
-        } ${open ? VARIANT_CLASSES[variant].open : VARIANT_CLASSES[variant].closed} ${className}`}
+        } ${open ? VARIANT_CLASSES[variant].open : VARIANT_CLASSES[variant].closed} ${
+          readOnly ? 'pointer-events-none cursor-default' : ''
+        } ${className}`}
       >
         <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
           {leadingIcon && <span className="shrink-0 opacity-80">{leadingIcon}</span>}
@@ -150,12 +165,14 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
           {selected?.icon && <span className="shrink-0">{selected.icon}</span>}
           <span className="truncate">{selected ? selected.label : placeholder}</span>
         </span>
-        <ChevronDown
-          className={`w-3.5 h-3.5 text-tertiary shrink-0 transition-transform duration-[var(--mv-dur-fast)] ${
-            open ? 'rotate-180 text-primary' : ''
-          }`}
-          strokeWidth={1.75}
-        />
+        {!readOnly && (
+          <ChevronDown
+            className={`w-3.5 h-3.5 text-tertiary shrink-0 transition-transform duration-[var(--mv-dur-fast)] ${
+              open ? 'rotate-180 text-primary' : ''
+            }`}
+            strokeWidth={1.75}
+          />
+        )}
       </button>
 
       <PortalMenu

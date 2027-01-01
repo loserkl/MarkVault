@@ -634,6 +634,15 @@
 
 .mv-document-center {
   container: document / inline-size;
+  --mv-canvas-max-block-h: calc(100vh - 128px);
+}
+
+.mv-document-center[data-has-format-bar='true'] {
+  --mv-canvas-max-block-h: calc(100vh - 172px);
+}
+
+.mv-workspace[data-focus='true'] .mv-document-center {
+  --mv-canvas-max-block-h: calc(100vh - 56px);
 }
 
 /* Keep the document column and its scroll container stable while scaling the content. */

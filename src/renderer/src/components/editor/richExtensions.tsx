@@ -10,7 +10,7 @@ import {
 } from '@shared/markdownFence'
 import { fetchCachedFolders, fetchWikiPreview } from '../../utils/wikiPreviewCache'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
-import React, { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import React, { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Mark, Node, Extension, mergeAttributes, nodeInputRule, textblockTypeInputRule } from '@tiptap/core'
 import {
@@ -944,9 +944,44 @@ const createCodeBlockCardView = (
       }
     }
     const lineCount = countLinesFast(codeText)
+    const bodyRef = useRef<HTMLDivElement | null>(null)
+    const preRef = useRef<HTMLPreElement | null>(null)
+    const [exceedsViewport, setExceedsViewport] = useState(false)
     const isLargeBlock = lineCount > LARGE_CODE_BLOCK_CLAMP_LINES
-    const canExpand = isLargeBlock && lineCount <= 1_500
-    const isClamped = isLargeBlock && (!expanded || !canExpand)
+
+    // Only clamp & show an inner vertical scrollbar when header + code actually exceeds one full screen height.
+    useLayoutEffect(() => {
+      if (collapsed) {
+        setExceedsViewport(false)
+        return
+      }
+      if (isLargeBlock) {
+        setExceedsViewport(true)
+        return
+      }
+      if (lineCount < 14 && !wordWrap) {
+        setExceedsViewport(false)
+        return
+      }
+      const measure = () => {
+        const bodyEl = bodyRef.current
+        const preEl = preRef.current
+        if (!bodyEl || !preEl) return
+        const scrollEl = bodyEl.closest('.mv-rich-scroll') as HTMLElement | null
+        const viewportH = scrollEl?.clientHeight || Math.max(400, window.innerHeight - 160)
+        const headerH = bodyEl.previousElementSibling instanceof HTMLElement
+          ? bodyEl.previousElementSibling.offsetHeight
+          : 42
+        setExceedsViewport(preEl.scrollHeight + headerH > viewportH)
+      }
+      measure()
+      window.addEventListener('resize', measure, { passive: true })
+      return () => window.removeEventListener('resize', measure)
+    }, [collapsed, isLargeBlock, lineCount, wordWrap, codeText])
+
+    const canClamp = isLargeBlock || exceedsViewport
+    const canExpand = canClamp && lineCount <= 1_500
+    const isClamped = canClamp && (!expanded || !canExpand)
     // 超 2,000 行大代码块隐藏左侧行号列（标题栏已展示精确行数），避免 Chromium 在 flex 容器中重复布局数十万字符的行号 DOM
     const showLineGutter = !wordWrap && lineCount <= 2_000
 
@@ -1121,7 +1156,7 @@ const createCodeBlockCardView = (
             </IconButton>
             <DropdownSelect
               ariaLabel="选择代码语言"
-              disabled={!isEditable}
+              readOnly={!isEditable}
               value={normalizedLang}
               options={languageOptions}
               searchable
@@ -1157,23 +1192,27 @@ const createCodeBlockCardView = (
                 className="w-36 h-5 px-1.5 rounded-sm border border-accent bg-window font-mono text-caption text-primary focus:outline-none select-text"
               />
             ) : codeTitle ? (
-              <Button
-                variant="plain"
-                size="xs"
-                type="button"
-                disabled={!isEditable}
-                title={isEditable ? '点击修改文件名（留空清除）' : codeTitle}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={(e) => {
-                  if (!isEditable) return
-                  e.stopPropagation()
-                  setTitleDraft(codeTitle)
-                  setEditingTitle(true)
-                }}
-                className="px-1.5 h-5 rounded-sm bg-subtle text-caption font-mono text-secondary max-w-[220px] truncate shrink-0"
-              >
-                <span className="truncate">{codeTitle}</span>
-              </Button>
+              isEditable ? (
+                <Button
+                  variant="plain"
+                  size="xs"
+                  type="button"
+                  title="点击修改文件名（留空清除）"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setTitleDraft(codeTitle)
+                    setEditingTitle(true)
+                  }}
+                  className="px-1.5 h-5 rounded-sm bg-subtle text-caption font-mono text-secondary max-w-[220px] truncate shrink-0"
+                >
+                  <span className="truncate">{codeTitle}</span>
+                </Button>
+              ) : (
+                <span className="inline-flex items-center px-1.5 h-5 rounded-sm bg-subtle text-caption font-mono text-secondary max-w-[220px] truncate shrink-0">
+                  {codeTitle}
+                </span>
+              )
             ) : isEditable ? (
               <IconButton
                 size="xs"
@@ -1393,8 +1432,9 @@ const createCodeBlockCardView = (
           </div>
         </div>
 
-        {/* Code Body: Single scroll surface on <pre> for compact blocks, or unified bounded scroll viewport for large (120+ lines) blocks */}
+        {/* Code Body: Single scroll surface on <pre> for compact blocks, or full-screen-height bounded scroll viewport when exceeding one screen */}
         <div
+          ref={bodyRef}
           className={
             collapsed
               ? 'hidden'
@@ -1418,6 +1458,7 @@ const createCodeBlockCardView = (
           )}
 
           <pre
+            ref={preRef}
             spellCheck={false}
             autoCorrect="off"
             autoCapitalize="off"
@@ -1639,7 +1680,7 @@ const CalloutView: React.FC<NodeViewProps> = React.memo(({ node, updateAttribute
         <div className="mv-rich-callout-title">
           <DropdownSelect
             ariaLabel="切换提示类型"
-            disabled={!isEditable}
+            readOnly={!isEditable}
             value={kind}
             options={CALLOUT_OPTIONS}
             size="xs"
@@ -2771,10 +2812,12 @@ const DetailsBlockView: React.FC<NodeViewProps> = React.memo(({
           />
         </IconButton>
         <input
-          disabled={!isEditable}
+          readOnly={!isEditable}
+          tabIndex={!isEditable ? -1 : undefined}
           value={titleDraft}
           placeholder="输入折叠标题…"
           onChange={(e) => {
+            if (!isEditable) return
             setTitleDraft(e.target.value)
             updateAttributes({ summary: e.target.value })
           }}

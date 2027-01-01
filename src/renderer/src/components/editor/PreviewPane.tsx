@@ -392,6 +392,27 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
       [previewRef]
     )
 
+    // Only clamp Split preview code blocks whose header + content actually exceeds one full screen height.
+    useLayoutEffect(() => {
+      const container = previewRef.current
+      if (!active || !container) return
+      const updateCodeCardClamps = () => {
+        const viewportH = container.clientHeight || Math.max(400, window.innerHeight - 160)
+        for (const card of container.querySelectorAll<HTMLElement>('.code-card')) {
+          if (card.classList.contains('code-card-truncated')) continue
+          const pre = card.querySelector<HTMLElement>('pre.hljs')
+          if (!pre) continue
+          const header = card.querySelector<HTMLElement>('.code-card-header')
+          const headerH = header?.offsetHeight ?? 42
+          const exceeds = pre.scrollHeight + headerH > viewportH
+          card.classList.toggle('code-card-large', exceeds)
+        }
+      }
+      updateCodeCardClamps()
+      window.addEventListener('resize', updateCodeCardClamps, { passive: true })
+      return () => window.removeEventListener('resize', updateCodeCardClamps)
+    }, [active, note.id, previewResult.versionKey, displayChunks, previewRef])
+
     // Hydrate cached Mermaid SVGs synchronously BEFORE paint so Split typing pauses NEVER collapse/flash diagrams,
     // and only observe uncached blocks for lazy async rendering.
     useLayoutEffect(() => {

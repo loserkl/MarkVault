@@ -370,6 +370,7 @@ export interface RichEditorHandle {
 interface RichMarkdownEditorProps {
   note: Note
   isDark: boolean
+  readOnly?: boolean
   showFormatBar?: boolean
   heading?: React.ReactNode
   noteTitles?: readonly string[]
@@ -571,6 +572,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     {
       note,
       isDark,
+      readOnly = false,
       showFormatBar = false,
       heading,
       noteTitles,
@@ -603,6 +605,9 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     },
     ref
   ) => {
+    const canEdit = !note.isDeleted && !readOnly
+    const canEditRef = useRef(canEdit)
+    canEditRef.current = canEdit
     const onChangeRef = useRef(onChangeContent)
     const onDirtyRef = useRef(onDirty)
     const onCleanRef = useRef(onClean)
@@ -1661,7 +1666,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     const editor = useEditor({
       extensions,
       content: initialHtml,
-      editable: !note.isDeleted,
+      editable: canEdit,
       immediatelyRender: true,
       shouldRerenderOnTransaction: false,
       editorProps,
@@ -1869,7 +1874,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       }
 
       const inCodeBlock = $from.parent.type.name === 'codeBlock'
-      if (hasRangeSelection && !inCodeBlock) {
+      if (hasRangeSelection && !inCodeBlock && canEditRef.current && editor.isEditable) {
         if (slashMenuRef.current !== null) setSlashMenu(null)
         if (wikiMenuRef.current !== null) setWikiMenu(null)
         try {
@@ -2309,8 +2314,8 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           } else {
             editor.commands.setContent(markdownToTiptapHtml(note.contentMd), { emitUpdate: false })
           }
-          if (editor.isEditable !== !note.isDeleted) {
-            editor.setEditable(!note.isDeleted, false)
+          if (editor.isEditable !== canEdit) {
+            editor.setEditable(canEdit, false)
           }
           largeDocAttrRef.current = null
           syncLargeDocDomAttrs(getMountedEditorView(editor), spellcheckPrefRef.current)
@@ -2347,15 +2352,24 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           lastEmittedHeadingsRef.current = { noteId: note.id, items: headings }
           onHeadingsChangeRef.current(note.id, headings)
         }
-      } else if (editor.isEditable !== !note.isDeleted) {
+      } else if (editor.isEditable !== canEdit) {
         syncingExternalRef.current = true
         try {
-          editor.setEditable(!note.isDeleted, false)
+          editor.setEditable(canEdit, false)
         } finally {
           syncingExternalRef.current = false
         }
+        if (!canEdit) {
+          if (slashMenuRef.current !== null) setSlashMenu(null)
+          if (wikiMenuRef.current !== null) setWikiMenu(null)
+          if (bubblePosRef.current !== null) setBubblePos(null)
+          if (tableToolbarPosRef.current !== null) setTableToolbarPos(null)
+          if (tablePasteBannerRef.current !== null) setTablePasteBanner(null)
+          setReplaceOpen((prev) => (prev ? false : prev))
+          if (formatBrushModeRef.current !== 'off') updateFormatBrushMode('off')
+        }
       }
-    }, [editor, note.id, note.contentMd, note.revision, note.isDeleted])
+    }, [editor, note.id, note.contentMd, note.revision, canEdit, updateFormatBrushMode])
 
     const resolveHeadingDomElements = useCallback((providedPositions?: number[]): HTMLElement[] => {
       const ed = editorRef.current
@@ -3672,10 +3686,10 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     )
 
     useEffect(() => {
-      if (note.isDeleted && formatBrushModeRef.current !== 'off') {
+      if (!canEdit && formatBrushModeRef.current !== 'off') {
         updateFormatBrushMode('off')
       }
-    }, [note.isDeleted, updateFormatBrushMode])
+    }, [canEdit, updateFormatBrushMode])
 
     useImperativeHandle(
       ref,
@@ -4214,9 +4228,10 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     return (
       <EditorThemeContext.Provider value={isDark}>
         <EditorNoteIdContext.Provider value={note.id}>
-        <EditorEditableContext.Provider value={!note.isDeleted}>
+        <EditorEditableContext.Provider value={canEdit}>
         <div
           ref={editorWrapRef}
+          data-readonly={readOnly ? 'true' : undefined}
           onMouseDown={(e) => {
             // Ignore synthetic events bubbling from React portals (SelectionBubble, TableToolbar, SlashMenu, etc.)
             const targetNode = e.target as Node | null
@@ -4264,7 +4279,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             if (!targetNode || !editorWrapRef.current?.contains(targetNode)) return
             const down = pointerDownInfoRef.current
             pointerDownInfoRef.current = null
-            if (!editor || note.isDeleted) return
+            if (!editor || !canEdit) return
 
             // Only fire when a clean click (<= 4px movement) both started AND ended in trailing empty space.
             // This preserves drag selections ending in margins while allowing clicks below trailing atom blocks or active selections.
@@ -4286,7 +4301,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             }
           }}
           className={`mv-rich-scroll mv-thin-scroll select-text flex-1 min-w-0 h-full overflow-y-auto bg-window relative ${
-            formatBrushMode !== 'off' ? 'cursor-copy' : 'cursor-text'
+            formatBrushMode !== 'off' ? 'cursor-copy' : canEdit ? 'cursor-text' : 'cursor-default'
           } ${
             paragraphFocus ? 'mv-focus-paragraph' : ''
           }`}
@@ -4305,7 +4320,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                 }`}
               >
                 <div className="flex items-center gap-1">
-                  {editor && !note.isDeleted && (
+                  {editor && canEdit && (
                     <IconButton size="xs"
                       type="button"
 
@@ -4551,7 +4566,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                   </IconButton>
                 </div>
 
-                {replaceOpen && editor && !note.isDeleted && (
+                {replaceOpen && editor && canEdit && (
                   <div className="flex items-center gap-1.5 pl-7 pt-1 border-t border-hairline mv-slide-down">
                     <div className="flex items-center gap-1.5 h-6 px-2 rounded-md bg-subtle/80 border border-separator/80 focus-within:border-accent focus-within:bg-window transition-colors">
                       <Replace className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
@@ -4606,6 +4621,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           </div>
 
           {/* Floating Selection Formatting Bubble (z-50: safely below modals z-70) */}
+          {canEdit && (
           <SelectionBubble
             position={slashMenu || wikiMenu || linkPopover || formatBrushMode !== 'off' ? null : bubblePos}
             active={activeFormat}
@@ -4720,6 +4736,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                 : undefined
             }
           />
+          )}
 
           {tableToolbarPos &&
             editor &&
@@ -4920,10 +4937,10 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
 
           <BlockHandle
             editor={editor}
-            editable={!note.isDeleted}
-            disabled={note.isDeleted || Boolean(slashMenu || wikiMenu || linkPopover || bubblePos)}
+            editable={canEdit}
+            disabled={!canEdit || Boolean(slashMenu || wikiMenu || linkPopover || bubblePos)}
             onCreateReminderFromText={
-              !note.isDeleted && !note.isLocked && note.noteKind !== 'secret'
+              canEdit && !note.isLocked && note.noteKind !== 'secret'
                 ? onCreateReminderFromText
                 : undefined
             }
@@ -5017,7 +5034,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                 }}
                 className="mv-link-popover fixed z-editor-popover px-2.5 py-2 rounded-xl mv-glass border border-separator-strong flex items-center gap-1.5 mv-animate-in"
               >
-                {linkPopover.editing && editor && !note.isDeleted ? (
+                {linkPopover.editing && editor && canEdit ? (
                   <>
                     <input
                       ref={linkInputRef}
@@ -5081,7 +5098,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                         <span>跳转</span>
                       </Button>
                     )}
-                    {linkPopover.inAutoToc && editor && !note.isDeleted && (
+                    {linkPopover.inAutoToc && editor && canEdit && (
                       <Button variant="plain" size="xs"
                         type="button"
                         onClick={() => {
@@ -5110,7 +5127,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                         <span>打开</span>
                       </Button>
                     )}
-                    {editor && !note.isDeleted && (
+                    {editor && canEdit && (
                       <>
                         <Button variant="plain" size="xs"
                           type="button"
