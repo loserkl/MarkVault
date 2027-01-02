@@ -40,12 +40,12 @@ import {
   Image as ImageIcon,
   Keyboard,
   Layers,
+  Loader2,
   MoreHorizontal,
   Paperclip,
   Pencil,
   Pin,
   Plus,
-  RefreshCw,
   RotateCcw,
   ScanText,
   Search,
@@ -101,6 +101,7 @@ import {
   MenuSeparator,
   PluginSheet,
   PortalMenu,
+  SatinCollapse,
   SearchField,
   SegmentedControl,
   StandalonePluginContext,
@@ -352,7 +353,8 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
 
   const [result, setResult] = useState<PathSearchResult | null>(null)
   const [resultQueryKey, setResultQueryKey] = useState('')
-  const [searchElapsedMs, setSearchElapsedMs] = useState<number | null>(null)
+  const [showLoading, setShowLoading] = useState(false)
+  const [resultSurfaceKey, setResultSurfaceKey] = useState('idle')
   const [error, setError] = useState('')
   const [actionError, setActionError] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
@@ -398,6 +400,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   const settingsBtnRef = useRef<HTMLButtonElement>(null)
   const verifiedRestoredDirRef = useRef<string | null>(null)
   const pendingHighlightPathRef = useRef<string | null>(null)
+  const lastBrowseDirRef = useRef<string | null>(null)
   const resultRef = useRef(result)
   resultRef.current = result
   const lastSearchScopeRef = useRef<string | null | undefined>(undefined)
@@ -439,6 +442,13 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   const queryPending =
     visible && !composing && !resultsEvicted && hasActiveFetch && !error && (result === null || resultQueryKey !== currentQueryKey)
   const resultStale = hasActiveFetch && resultQueryKey !== currentQueryKey
+  const loadingLabel = isListingMode
+    ? listRecursive
+      ? '正在扫描目录…'
+      : '正在读取目录…'
+    : searchMode === 'content'
+      ? '正在检索内容…'
+      : '正在搜索…'
   const highlightTerms = useMemo(() => {
     if (!isDirectPathQuery) return parsedAdv.highlightTerms
     const direct = parseDirectPathInput(query)
@@ -461,6 +471,13 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     }
     return getParentDirectoryPath(activeBrowseDir)
   }, [activeBrowseDir, result?.parentDirectory, result?.resolvedDirectory])
+  if (activeBrowseDir) lastBrowseDirRef.current = activeBrowseDir
+  const renderedBrowseDir = activeBrowseDir ?? lastBrowseDirRef.current
+  const renderedParentDir = activeBrowseDir
+    ? activeParentDir
+    : renderedBrowseDir
+      ? getParentDirectoryPath(renderedBrowseDir)
+      : null
 
   const plugin = tool.plugins.find(({ manifest }) => manifest.id === tool.pluginId)?.manifest
   const pluginById = useMemo(
@@ -675,6 +692,8 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   const clearResult = useCallback(() => {
     setResult(null)
     setResultQueryKey('')
+    setResultSurfaceKey('idle')
+    setShowLoading(false)
     setError('')
     setActionError('')
     setActiveIndex(0)
@@ -747,6 +766,16 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     return () => window.removeEventListener('focus', rehydrateOnFocus)
   }, [resultsEvicted, visible])
 
+  // Delay loading indicators slightly so fast switches stay calm instead of flashing
+  useEffect(() => {
+    if (!queryPending) {
+      setShowLoading(false)
+      return
+    }
+    const timer = window.setTimeout(() => setShowLoading(true), 120)
+    return () => window.clearTimeout(timer)
+  }, [queryPending])
+
   useEffect(() => {
     const text = query.trim()
     const directPath =
@@ -769,7 +798,6 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
         : `search::${directory ?? ''}::${searchMode}::${category}::${sortBy}::${text}`
     const timer = window.setTimeout(() => {
       running = true
-      const startedAt = performance.now()
       const request =
         directPath || dirBrowse
           ? window.api.listWorkbenchDirectory(directPath ? text : directory!, {
@@ -799,8 +827,11 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
           }
           setError('')
           setResult(next)
-          setSearchElapsedMs(Math.max(1, Math.round(performance.now() - startedAt)))
           setResultQueryKey(reqKey)
+          const nextScopeTag = directPath ? (next.resolvedDirectory ?? text) : (directory ?? 'system')
+          setResultSurfaceKey(
+            `${nextScopeTag}::${searchMode}::${category}::${sortBy}::${next.items.length > 0 ? 'items' : 'empty'}`
+          )
           if (!directPath && !dirBrowse && next.items.length > 0) recordHistoryQuery(text)
           const nextByPath = new Map(next.items.map((item) => [item.path, item]))
           if (savedSelectedPathsRef.current.length > 0 && rehydrateSeq > 0) {
@@ -878,6 +909,15 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     setForceKeywordQuery(null)
     if (previewOpen) closePreview(false)
     if (!value.trim()) {
+      if (directory !== null && searchMode === 'name') {
+        setError('')
+        setActiveIndex(0)
+        setVisibleLimit(LIST_RENDER_STEP)
+        setResultsEvicted(false)
+        setResultQueryKey('')
+        setQuery(value)
+        return
+      }
       clearResult()
       setQuery(value)
       return
@@ -924,6 +964,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       }
       if (nextDir === null && (currentDirectPath || !queryRef.current.trim())) {
         setResult(null)
+        setResultSurfaceKey('idle')
       }
       verifiedRestoredDirRef.current = nextDir
       setDirectory(nextDir)
@@ -1126,6 +1167,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     }
     if (nextMode === 'content' && !queryRef.current.trim()) {
       setResult(null)
+      setResultSurfaceKey('idle')
     }
     setResultQueryKey('')
     setSearchMode(nextMode)
@@ -1614,8 +1656,8 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     return sample ? getParentDirLabel(sample) || null : null
   }, [quickScopes])
   const breadcrumbs = useMemo(
-    () => (activeBrowseDir ? splitPathBreadcrumbs(activeBrowseDir, homeDirPrefix) : []),
-    [activeBrowseDir, homeDirPrefix]
+    () => (renderedBrowseDir ? splitPathBreadcrumbs(renderedBrowseDir, homeDirPrefix) : []),
+    [renderedBrowseDir, homeDirPrefix]
   )
   const activeScopeLabel = useMemo(() => {
     if (!directory) return '全系统'
@@ -1789,7 +1831,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
             </Button>
           </div>
 
-          {pathEditorOpen && (
+          <SatinCollapse open={pathEditorOpen} unmountOnExit>
             <form onSubmit={(event) => void handleSubmitPathInput(event)} className="space-y-1">
               <div className="flex items-center gap-1.5">
                 <div className="relative flex-1 min-w-0">
@@ -1843,99 +1885,82 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                 </p>
               )}
             </form>
-          )}
+          </SatinCollapse>
 
           {/* Scope Rail */}
-          <div className="flex items-center justify-between gap-2 min-w-0">
-            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {folderScopes.map((scope) => {
-                const active = isDirectPathQuery
-                  ? Boolean(activeBrowseDir && scope.path && isSameSearchPath(activeBrowseDir, scope.path))
-                  : isSameSearchPath(directory, scope.path)
-                const disabledInContent = searchMode === 'content' && scope.path === null
-                return (
-                  <FilterChip
-                    key={scope.id}
-                    active={active}
-                    disabled={disabledInContent}
-                    title={disabledInContent ? '搜内容模式需先指定目录' : scope.path ?? '全系统（索引 + 并行扫描）'}
-                    onClick={() => applyDirectoryScope(scope.path, true)}
-                  >
-                    {scope.label}
-                  </FilterChip>
-                )
-              })}
-              {driveScopes.length > 0 && (
-                <>
-                  <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-separator" />
-                  {driveScopes.map((scope) => {
-                    const active = isDirectPathQuery
-                      ? Boolean(activeBrowseDir && scope.path && isSameSearchPath(activeBrowseDir, scope.path))
-                      : isSameSearchPath(directory, scope.path)
-                    return (
-                      <FilterChip
-                        key={scope.id}
-                        active={active}
-                        title={scope.path ? `${scope.path}（按此磁盘搜索）` : scope.label}
-                        onClick={() => applyDirectoryScope(scope.path, true)}
-                      >
-                        <HardDrive size={11} strokeWidth={1.75} className="shrink-0 opacity-75" />
-                        {scope.label}
-                      </FilterChip>
-                    )
-                  })}
-                </>
-              )}
-              {directory && !isQuickScopePath(directory) && (
-                <span
-                  className="inline-flex h-6 max-w-[260px] shrink-0 items-center gap-1 rounded-full border border-accent/40 bg-accent-soft px-2 text-caption font-medium text-accent"
-                  title={directory}
+          <div className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {folderScopes.map((scope) => {
+              const active = isDirectPathQuery
+                ? Boolean(activeBrowseDir && scope.path && isSameSearchPath(activeBrowseDir, scope.path))
+                : isSameSearchPath(directory, scope.path)
+              const disabledInContent = searchMode === 'content' && scope.path === null
+              return (
+                <FilterChip
+                  key={scope.id}
+                  active={active}
+                  disabled={disabledInContent}
+                  title={disabledInContent ? '搜内容模式需先指定目录' : scope.path ?? '全系统（索引 + 并行扫描）'}
+                  onClick={() => applyDirectoryScope(scope.path, true)}
                 >
-                  <FolderOpen size={11} strokeWidth={1.75} className="shrink-0" />
-                  <span className="truncate">{shortDirLabel(directory)}</span>
-                  <IconButton
-                    size="xs"
-                    label={pinnedDirs.includes(directory) ? '取消固定目录' : '固定常用目录'}
-                    active={pinnedDirs.includes(directory)}
-                    onClick={() => togglePinDir(directory)}
-                  >
-                    <Pin size={11} strokeWidth={2} className={pinnedDirs.includes(directory) ? 'fill-current' : ''} />
-                  </IconButton>
-                  <IconButton
-                    size="xs"
-                    label="清除目录范围"
-                    onClick={() => applyDirectoryScope(null, false)}
-                  >
-                    <X size={11} strokeWidth={2} />
-                  </IconButton>
-                </span>
-              )}
-              {previousDirectory !== undefined && (
-                <Button
-                  size="xs"
-                  variant="plain"
-                  icon={<RotateCcw size={12} strokeWidth={1.75} />}
-                  onClick={() => applyDirectoryScope(previousDirectory, false)}
-                  title={previousDirectory ? `恢复到 ${previousDirectory}` : '恢复全系统'}
-                >
-                  恢复
-                </Button>
-              )}
-            </div>
-
-            {hasActiveFetch && (
-              <IconButton
-                size="xs"
-                label={isListingMode ? '刷新目录内容' : '刷新结果'}
-                disabled={queryPending}
-                onClick={() => {
-                  setActionError('')
-                  setError('')
-                  setRefreshSeq((n) => n + 1)
-                }}
+                  {scope.label}
+                </FilterChip>
+              )
+            })}
+            {driveScopes.length > 0 && (
+              <>
+                <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-separator" />
+                {driveScopes.map((scope) => {
+                  const active = isDirectPathQuery
+                    ? Boolean(activeBrowseDir && scope.path && isSameSearchPath(activeBrowseDir, scope.path))
+                    : isSameSearchPath(directory, scope.path)
+                  return (
+                    <FilterChip
+                      key={scope.id}
+                      active={active}
+                      title={scope.path ? `${scope.path}（按此磁盘搜索）` : scope.label}
+                      onClick={() => applyDirectoryScope(scope.path, true)}
+                    >
+                      <HardDrive size={11} strokeWidth={1.75} className="shrink-0 opacity-75" />
+                      {scope.label}
+                    </FilterChip>
+                  )
+                })}
+              </>
+            )}
+            {directory && !isQuickScopePath(directory) && (
+              <span
+                className="inline-flex h-6 max-w-[260px] shrink-0 items-center gap-1 rounded-full border border-accent/40 bg-accent-soft px-2 text-caption font-medium text-accent"
+                title={directory}
               >
-                <RefreshCw size={13} strokeWidth={1.75} className={queryPending && refreshSeq > 0 ? 'animate-spin' : ''} />
-              </IconButton>
+                <FolderOpen size={11} strokeWidth={1.75} className="shrink-0" />
+                <span className="truncate">{shortDirLabel(directory)}</span>
+                <IconButton
+                  size="xs"
+                  label={pinnedDirs.includes(directory) ? '取消固定目录' : '固定常用目录'}
+                  active={pinnedDirs.includes(directory)}
+                  onClick={() => togglePinDir(directory)}
+                >
+                  <Pin size={11} strokeWidth={2} className={pinnedDirs.includes(directory) ? 'fill-current' : ''} />
+                </IconButton>
+                <IconButton
+                  size="xs"
+                  label="清除目录范围"
+                  onClick={() => applyDirectoryScope(null, false)}
+                >
+                  <X size={11} strokeWidth={2} />
+                </IconButton>
+              </span>
+            )}
+            {previousDirectory !== undefined && (
+              <Button
+                size="xs"
+                variant="plain"
+                icon={<RotateCcw size={12} strokeWidth={1.75} />}
+                onClick={() => applyDirectoryScope(previousDirectory, false)}
+                title={previousDirectory ? `恢复到 ${previousDirectory}` : '恢复全系统'}
+              >
+                恢复
+              </Button>
             )}
           </div>
 
@@ -1952,152 +1977,166 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
           )}
         </div>
 
-        {/* Directory Browse & Breadcrumb Bar (visible when accessing/listing a path) */}
-        {activeBrowseDir && (
-          <div className="shrink-0 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 px-3 py-1 flex items-center justify-between gap-2 min-h-[34px]">
-            <div className="flex items-center gap-1 min-w-0 flex-1">
-              <IconButton
-                size="xs"
-                label={activeParentDir ? `返回上级目录 (${isMac ? '⌘↑' : 'Alt+↑'})` : '已在根目录'}
-                disabled={!activeParentDir}
-                onClick={() => {
-                  if (activeParentDir) navigateBrowseDirectory(activeParentDir)
-                }}
-              >
-                <ArrowUp size={13} strokeWidth={1.75} />
-              </IconButton>
-              <div
-                ref={breadcrumbScrollRef}
-                aria-label="当前访问路径"
-                className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                title={activeBrowseDir}
-              >
-                {breadcrumbs.map((seg, idx) => {
-                  const isLast = idx === breadcrumbs.length - 1
-                  return (
-                    <span key={seg.path} className="inline-flex items-center gap-0.5 shrink-0">
-                      {idx > 0 && (
-                        <ChevronRight size={11} strokeWidth={1.75} className="text-tertiary shrink-0" aria-hidden="true" />
-                      )}
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="plain"
-                        onClick={() => navigateBrowseDirectory(seg.path)}
-                        title={seg.path}
-                        className={`h-6 px-1.5 text-caption ${
-                          isLast ? 'font-medium text-primary' : 'text-secondary hover:text-primary'
-                        }`}
-                      >
-                        {seg.label}
-                      </Button>
-                    </span>
-                  )
-                })}
+        {/* Directory Browse & Breadcrumb Bar (smooth glide when switching scopes) */}
+        <SatinCollapse open={Boolean(activeBrowseDir)} unmountOnExit className="shrink-0">
+          {renderedBrowseDir && (
+            <div className="border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 px-3 py-1 flex items-center justify-between gap-2 min-h-[34px]">
+              <div className="flex items-center gap-1 min-w-0 flex-1">
+                <IconButton
+                  size="xs"
+                  label={renderedParentDir ? `返回上级目录 (${isMac ? '⌘↑' : 'Alt+↑'})` : '已在根目录'}
+                  disabled={!renderedParentDir}
+                  onClick={() => {
+                    if (renderedParentDir) navigateBrowseDirectory(renderedParentDir)
+                  }}
+                >
+                  <ArrowUp size={13} strokeWidth={1.75} />
+                </IconButton>
+                <div
+                  ref={breadcrumbScrollRef}
+                  aria-label="当前访问路径"
+                  className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  title={renderedBrowseDir}
+                >
+                  {breadcrumbs.map((seg, idx) => {
+                    const isLast = idx === breadcrumbs.length - 1
+                    return (
+                      <span key={seg.path} className="inline-flex items-center gap-0.5 shrink-0">
+                        {idx > 0 && (
+                          <ChevronRight size={11} strokeWidth={1.75} className="text-tertiary shrink-0" aria-hidden="true" />
+                        )}
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="plain"
+                          onClick={() => navigateBrowseDirectory(seg.path)}
+                          title={seg.path}
+                          className={`h-6 px-1.5 text-caption ${
+                            isLast ? 'font-medium text-primary' : 'text-secondary hover:text-primary'
+                          }`}
+                        >
+                          {seg.label}
+                        </Button>
+                      </span>
+                    )
+                  })}
+                </div>
+                <IconButton
+                  size="xs"
+                  label={`编辑访问路径 (${isMac ? '⌘⇧G' : 'Ctrl+L'})`}
+                  onClick={() => openPathEditor(renderedBrowseDir)}
+                >
+                  <Pencil size={12} strokeWidth={1.75} />
+                </IconButton>
               </div>
-              <IconButton
-                size="xs"
-                label={`编辑访问路径 (${isMac ? '⌘⇧G' : 'Ctrl+L'})`}
-                onClick={() => openPathEditor(activeBrowseDir)}
-              >
-                <Pencil size={12} strokeWidth={1.75} />
-              </IconButton>
-            </div>
 
-            <div className="flex shrink-0 items-center gap-1">
-              {result?.matchedFilePath && (
-                <Button
+              <div className="flex shrink-0 items-center gap-1">
+                {result?.matchedFilePath && (
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    onClick={() => {
+                      pendingHighlightPathRef.current = result.matchedFilePath ?? null
+                      navigateBrowseDirectory(renderedBrowseDir)
+                    }}
+                  >
+                    列出所在目录
+                  </Button>
+                )}
+                {isDirectPathQuery && !isSameSearchPath(renderedBrowseDir, directory) && (
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    title="将此路径设为当前搜索目录范围，并清空搜索框以便输入关键词筛选"
+                    onClick={() => lockDirectPathAsScope(renderedBrowseDir)}
+                  >
+                    设为范围
+                  </Button>
+                )}
+                {!result?.matchedFilePath && !result?.partialPathFilter && (
+                  <FilterChip
+                    active={listRecursive}
+                    title="切换仅列出当前目录或递归列出所有子目录文件"
+                    onClick={() => {
+                      setListRecursive((prev) => !prev)
+                      setResultQueryKey('')
+                    }}
+                  >
+                    <Layers size={11} strokeWidth={1.75} className="shrink-0 opacity-80" />
+                    含子目录
+                  </FilterChip>
+                )}
+                {!result?.matchedFilePath && (
+                  <FilterChip
+                    active={showHidden}
+                    title={showHidden ? '隐藏以 . 开头的隐藏文件' : '显示隐藏文件与文件夹'}
+                    onClick={() => {
+                      setShowHidden((prev) => {
+                        const next = !prev
+                        writeBoolPref(SHOW_HIDDEN_STORAGE_KEY, next)
+                        return next
+                      })
+                      setResultQueryKey('')
+                    }}
+                  >
+                    {showHidden ? (
+                      <Eye size={11} strokeWidth={1.75} className="shrink-0 opacity-80" />
+                    ) : (
+                      <EyeOff size={11} strokeWidth={1.75} className="shrink-0 opacity-75" />
+                    )}
+                    {!showHidden && (result?.hiddenCount ?? 0) > 0 ? `隐藏 +${result!.hiddenCount}` : '隐藏'}
+                  </FilterChip>
+                )}
+                <IconButton
                   size="xs"
-                  variant="secondary"
-                  onClick={() => {
-                    pendingHighlightPathRef.current = result.matchedFilePath ?? null
-                    navigateBrowseDirectory(activeBrowseDir)
-                  }}
+                  label={isMac ? '在 Finder 中打开当前目录' : '在资源管理器中打开当前目录'}
+                  onClick={() =>
+                    void runOpenAction(
+                      { path: renderedBrowseDir, name: shortDirLabel(renderedBrowseDir), kind: 'folder' },
+                      'open'
+                    )
+                  }
                 >
-                  列出所在目录
-                </Button>
-              )}
-              {isDirectPathQuery && !isSameSearchPath(activeBrowseDir, directory) && (
-                <Button
-                  size="xs"
-                  variant="secondary"
-                  title="将此路径设为当前搜索目录范围，并清空搜索框以便输入关键词筛选"
-                  onClick={() => lockDirectPathAsScope(activeBrowseDir)}
-                >
-                  设为范围
-                </Button>
-              )}
-              {!result?.matchedFilePath && !result?.partialPathFilter && (
-                <FilterChip
-                  active={listRecursive}
-                  title="切换仅列出当前目录或递归列出所有子目录文件"
-                  onClick={() => {
-                    setListRecursive((prev) => !prev)
-                    setResultQueryKey('')
-                  }}
-                >
-                  <Layers size={11} strokeWidth={1.75} className="shrink-0 opacity-80" />
-                  含子目录
-                </FilterChip>
-              )}
-              {!result?.matchedFilePath && (
-                <FilterChip
-                  active={showHidden}
-                  title={showHidden ? '隐藏以 . 开头的隐藏文件' : '显示隐藏文件与文件夹'}
-                  onClick={() => {
-                    setShowHidden((prev) => {
-                      const next = !prev
-                      writeBoolPref(SHOW_HIDDEN_STORAGE_KEY, next)
-                      return next
-                    })
-                    setResultQueryKey('')
-                  }}
-                >
-                  {showHidden ? (
-                    <Eye size={11} strokeWidth={1.75} className="shrink-0 opacity-80" />
-                  ) : (
-                    <EyeOff size={11} strokeWidth={1.75} className="shrink-0 opacity-75" />
-                  )}
-                  {!showHidden && (result?.hiddenCount ?? 0) > 0 ? `隐藏 +${result!.hiddenCount}` : '隐藏'}
-                </FilterChip>
-              )}
-              <IconButton
-                size="xs"
-                label={isMac ? '在 Finder 中打开当前目录' : '在资源管理器中打开当前目录'}
-                onClick={() =>
-                  void runOpenAction(
-                    { path: activeBrowseDir, name: shortDirLabel(activeBrowseDir), kind: 'folder' },
-                    'open'
-                  )
-                }
-              >
-                <ExternalLink size={12} strokeWidth={1.75} />
-              </IconButton>
+                  <ExternalLink size={12} strokeWidth={1.75} />
+                </IconButton>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </SatinCollapse>
 
         {/* Main Body: Results List + Optional On-Demand Inline Preview Drawer */}
         <div className="relative min-h-0 flex-1 flex bg-window overflow-hidden">
-          <div
-            ref={listRef}
-            id={listId}
-            role="listbox"
-            aria-label={isListingMode ? '目录文件列表' : '搜索结果'}
-            aria-multiselectable={multiSelect}
-            aria-busy={queryPending}
-            onScroll={(event) => {
-              if (items.length <= visibleLimit) return
-              const el = event.currentTarget
-              if (el.scrollHeight - el.scrollTop - el.clientHeight < 280) {
-                setVisibleLimit((prev) => Math.min(items.length, prev + LIST_RENDER_STEP))
-              }
-            }}
-            className={`min-w-0 flex-1 h-full overflow-y-auto overflow-x-hidden mv-thin-scroll px-2 py-1.5 transition-opacity ${
-              resultStale && items.length > 0 ? 'opacity-60' : ''
-            }`}
-          >
-            {visibleItems.map((item, index) => {
+          <div className="relative min-w-0 flex-1 h-full overflow-hidden">
+            {/* Subtle top hairline progress indicator (zero layout height shift) */}
+            <div
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-x-0 top-0 z-10 h-[2px] overflow-hidden bg-separator/50 transition-opacity duration-150 ${
+                showLoading ? 'opacity-100' : 'opacity-0'
+              }`}
+            >
+              {showLoading && <div className="h-full rounded-full bg-accent mv-progress-indeterminate" />}
+            </div>
+
+            <div
+              ref={listRef}
+              id={listId}
+              role="listbox"
+              aria-label={isListingMode ? '目录文件列表' : '搜索结果'}
+              aria-multiselectable={multiSelect}
+              aria-busy={queryPending}
+              onScroll={(event) => {
+                if (items.length <= visibleLimit) return
+                const el = event.currentTarget
+                if (el.scrollHeight - el.scrollTop - el.clientHeight < 280) {
+                  setVisibleLimit((prev) => Math.min(items.length, prev + LIST_RENDER_STEP))
+                }
+              }}
+              className={`h-full overflow-y-auto overflow-x-hidden mv-thin-scroll px-2 py-1.5 transition-opacity duration-150 ${
+                showLoading && items.length > 0 ? 'opacity-50 pointer-events-none' : 'opacity-100'
+              }`}
+            >
+              <div key={resultSurfaceKey} className="mv-note-enter">
+                {visibleItems.map((item, index) => {
               const isFile = item.kind === 'file'
               const isNormalFolder = item.kind === 'folder' && !isMacPackagePath(item.path, isMac)
               const checked = selectedPathSet.has(item.path)
@@ -2227,13 +2266,255 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                 >
                   加载更多
                 </Button>
-                <Button
-                  size="xs"
-                  variant="plain"
-                  onClick={() => setVisibleLimit(items.length)}
-                >
-                  全部显示
-                </Button>
+                  <Button
+                    size="xs"
+                    variant="plain"
+                    onClick={() => setVisibleLimit(items.length)}
+                  >
+                    全部显示
+                  </Button>
+                </div>
+              )}
+              </div>
+            </div>
+
+            {/* Centered floating loading pill when updating existing results */}
+            {showLoading && items.length > 0 && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
+              >
+                <div className="inline-flex items-center gap-2 rounded-full border border-separator bg-elevated/95 px-3.5 py-1.5 text-caption font-medium text-secondary shadow-card mv-launch-fade-in">
+                  <Loader2 size={13} strokeWidth={2} className="animate-spin text-accent" aria-hidden="true" />
+                  <span>{loadingLabel}</span>
+                </div>
+              </div>
+            )}
+
+            {/* Empty / Loading / Error / History State */}
+            {!items.length && (
+              <div
+                className={`${
+                  error || !hasActiveFetch || Boolean(result) ? '' : 'pointer-events-none'
+                } absolute inset-0 overflow-y-auto mv-thin-scroll flex flex-col ${
+                  !hasActiveFetch && !error && !queryPending && !result
+                    ? 'justify-start p-4'
+                    : 'items-center justify-center px-6 text-center'
+                } gap-3 text-footnote text-secondary`}
+              >
+                {error ? (
+                  <p role="alert" className="text-danger max-w-md break-words select-text">
+                    {error}
+                  </p>
+                ) : queryPending && showLoading ? (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="inline-flex items-center gap-2 text-footnote text-secondary mv-launch-fade-in"
+                  >
+                    <Loader2 size={15} strokeWidth={2} className="animate-spin text-accent" aria-hidden="true" />
+                    <span>{loadingLabel}</span>
+                  </div>
+                ) : queryPending && !result ? null : result?.pathNotFound ? (
+                  <div key={resultSurfaceKey} className="flex flex-col items-center gap-3 mv-launch-fade-in">
+                    <p className="max-w-md break-all">
+                      路径不存在或无法访问：<span className="font-mono text-primary">{result.pathNotFound}</span>
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-1.5">
+                      {isDirectPathQuery && (
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          onClick={() => {
+                            setForceKeywordQuery(trimmedQuery)
+                            setResultQueryKey('')
+                          }}
+                        >
+                          按路径片段搜索
+                        </Button>
+                      )}
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        onClick={() => openPathEditor(isDirectPathQuery ? trimmedQuery : result.pathNotFound)}
+                      >
+                        修改路径
+                      </Button>
+                      {isDirectoryBrowse && (
+                        <Button size="xs" variant="secondary" onClick={() => applyDirectoryScope(null, false)}>
+                          切换到全系统
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ) : result ? (
+                  <div key={resultSurfaceKey} className="flex flex-col items-center gap-3 mv-launch-fade-in">
+                    <p>
+                      {isListingMode
+                        ? category !== 'all'
+                          ? '当前目录下没有该类型的文件'
+                          : !showHidden && (result.hiddenCount ?? 0) > 0
+                            ? `当前目录仅有 ${result.hiddenCount} 个隐藏项`
+                            : result.partialPathFilter
+                              ? `未找到匹配「${result.partialPathFilter}」的项目`
+                              : '该目录为空'
+                        : result.limited
+                          ? '当前范围索引未覆盖全部目录，可切换目录或缩小范围再试'
+                          : '没有匹配结果'}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-1.5">
+                      {category !== 'all' && (
+                        <Button size="xs" variant="secondary" onClick={() => setCategory('all')}>
+                          重置为「全部」类型
+                        </Button>
+                      )}
+                      {isListingMode && !showHidden && (result.hiddenCount ?? 0) > 0 && (
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          onClick={() => {
+                            setShowHidden(true)
+                            writeBoolPref(SHOW_HIDDEN_STORAGE_KEY, true)
+                            setResultQueryKey('')
+                          }}
+                        >
+                          显示 {result.hiddenCount} 个隐藏项
+                        </Button>
+                      )}
+                      {isListingMode && activeParentDir && (
+                        <Button size="xs" variant="secondary" onClick={() => navigateBrowseDirectory(activeParentDir)}>
+                          返回上级目录
+                        </Button>
+                      )}
+                      {!isListingMode && !directory && (
+                        <Button size="xs" variant="secondary" onClick={() => void chooseDirectory()}>
+                          选择具体目录
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="w-full max-w-2xl mx-auto px-1 py-2 space-y-6 mv-launch-fade-in">
+                    {/* Recent Search History */}
+                    {searchHistory.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-caption font-medium text-tertiary">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Clock size={13} strokeWidth={1.75} />
+                            <span>最近搜索</span>
+                          </span>
+                          <Button
+                            size="xs"
+                            variant="plain"
+                            icon={<Trash2 size={12} strokeWidth={1.75} />}
+                            onClick={() => {
+                              setSearchHistory([])
+                              writeStringListPref(HISTORY_STORAGE_KEY, [])
+                            }}
+                          >
+                            清空
+                          </Button>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {searchHistory.map((item) => (
+                            <Button
+                              key={item}
+                              size="xs"
+                              variant="secondary"
+                              className="max-w-[220px]"
+                              onClick={() => {
+                                changeQuery(item)
+                                inputRef.current?.focus({ preventScroll: true })
+                              }}
+                            >
+                              <span className="truncate">{item}</span>
+                            </Button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Pinned & Recent Directories */}
+                    {savedDirs.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-1.5 text-caption font-medium text-tertiary">
+                          <FolderOpen size={13} strokeWidth={1.75} />
+                          <span>常用目录</span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {savedDirs.map(({ path: dirPath, pinned }) => (
+                            <div
+                              key={dirPath}
+                              className="group flex items-center justify-between gap-2 rounded-lg border border-separator/70 bg-list/40 hover:bg-subtle/70 px-3 py-2 transition-colors"
+                            >
+                              <button
+                                type="button"
+                                className="min-w-0 flex-1 text-left"
+                                title={dirPath}
+                                onClick={() => applyDirectoryScope(dirPath, true)}
+                              >
+                                <div className="truncate text-footnote font-medium text-primary">
+                                  {shortDirLabel(dirPath)}
+                                </div>
+                                <div className="truncate text-caption text-tertiary">
+                                  {formatCompactDirPath(dirPath, homeDirPrefix)}
+                                </div>
+                              </button>
+                              <IconButton
+                                size="xs"
+                                label={pinned ? '取消固定目录' : '固定常用目录'}
+                                active={pinned}
+                                className={
+                                  pinned
+                                    ? 'shrink-0'
+                                    : 'shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity'
+                                }
+                                onClick={() => togglePinDir(dirPath)}
+                              >
+                                <Pin size={12} strokeWidth={1.75} className={pinned ? 'fill-current' : ''} />
+                              </IconButton>
+                            </div>
+                          ))}
+                          {savedDirs.length % 2 === 1 && (
+                            <button
+                              type="button"
+                              data-composite-row
+                              disabled={choosing}
+                              onClick={() => void chooseDirectory()}
+                              className="mv-keyboard-focus hidden sm:flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-separator-strong/70 hover:border-accent/50 hover:bg-subtle/50 px-3 py-2 text-caption font-medium text-tertiary hover:text-primary transition-colors disabled:opacity-40"
+                            >
+                              <Plus size={13} strokeWidth={1.75} />
+                              <span>添加常用目录…</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Subtle Inline Syntax Strip */}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-separator/60 text-caption text-tertiary">
+                      <span className="shrink-0 mr-0.5">快捷语法</span>
+                      {SYNTAX_HINTS.map((hint) => (
+                        <Button
+                          key={hint.label}
+                          type="button"
+                          size="xs"
+                          variant="plain"
+                          title={hint.tip}
+                          className="font-mono"
+                          onClick={() => {
+                            const next = query.trim() ? `${query.trim()} ${hint.label}` : hint.label
+                            changeQuery(next)
+                            inputRef.current?.focus({ preventScroll: true })
+                          }}
+                        >
+                          {hint.label}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -2402,231 +2683,6 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
               </div>
             </div>
           )}
-
-          {/* Empty / Loading / Error / History State */}
-          {!items.length && (
-            <div
-              className={`${
-                error || !hasActiveFetch || Boolean(result) ? '' : 'pointer-events-none'
-              } absolute inset-0 overflow-y-auto mv-thin-scroll flex flex-col ${
-                !hasActiveFetch && !error && !queryPending ? 'justify-start p-4' : 'items-center justify-center px-6 text-center'
-              } gap-3 text-footnote text-secondary`}
-            >
-              {error ? (
-                <p role="alert" className="text-danger max-w-md break-words select-text">
-                  {error}
-                </p>
-              ) : queryPending ? (
-                <p>
-                  {isListingMode
-                    ? listRecursive
-                      ? '正在扫描目录及子目录文件…'
-                      : '正在读取目录文件…'
-                    : searchMode === 'content'
-                      ? '正在扫描目录内文本内容…'
-                      : '正在索引并搜索…'}
-                </p>
-              ) : result?.pathNotFound ? (
-                <>
-                  <p className="max-w-md break-all">
-                    路径不存在或无法访问：<span className="font-mono text-primary">{result.pathNotFound}</span>
-                  </p>
-                  <div className="flex flex-wrap items-center justify-center gap-1.5">
-                    {isDirectPathQuery && (
-                      <Button
-                        size="xs"
-                        variant="secondary"
-                        onClick={() => {
-                          setForceKeywordQuery(trimmedQuery)
-                          setResultQueryKey('')
-                        }}
-                      >
-                        按路径片段搜索
-                      </Button>
-                    )}
-                    <Button
-                      size="xs"
-                      variant="secondary"
-                      onClick={() => openPathEditor(isDirectPathQuery ? trimmedQuery : result.pathNotFound)}
-                    >
-                      修改路径
-                    </Button>
-                    {isDirectoryBrowse && (
-                      <Button size="xs" variant="secondary" onClick={() => applyDirectoryScope(null, false)}>
-                        切换到全系统
-                      </Button>
-                    )}
-                  </div>
-                </>
-              ) : result ? (
-                <>
-                  <p>
-                    {isListingMode
-                      ? category !== 'all'
-                        ? '当前目录下没有该类型的文件'
-                        : !showHidden && (result.hiddenCount ?? 0) > 0
-                          ? `当前目录仅有 ${result.hiddenCount} 个隐藏项`
-                          : result.partialPathFilter
-                            ? `未找到匹配「${result.partialPathFilter}」的项目`
-                            : '该目录为空'
-                      : result.limited
-                        ? '当前范围索引未覆盖全部目录，可切换目录或缩小范围再试'
-                        : '没有匹配结果'}
-                  </p>
-                  <div className="flex flex-wrap items-center justify-center gap-1.5">
-                    {category !== 'all' && (
-                      <Button size="xs" variant="secondary" onClick={() => setCategory('all')}>
-                        重置为「全部」类型
-                      </Button>
-                    )}
-                    {isListingMode && !showHidden && (result.hiddenCount ?? 0) > 0 && (
-                      <Button
-                        size="xs"
-                        variant="secondary"
-                        onClick={() => {
-                          setShowHidden(true)
-                          writeBoolPref(SHOW_HIDDEN_STORAGE_KEY, true)
-                          setResultQueryKey('')
-                        }}
-                      >
-                        显示 {result.hiddenCount} 个隐藏项
-                      </Button>
-                    )}
-                    {isListingMode && activeParentDir && (
-                      <Button size="xs" variant="secondary" onClick={() => navigateBrowseDirectory(activeParentDir)}>
-                        返回上级目录
-                      </Button>
-                    )}
-                    {!isListingMode && !directory && (
-                      <Button size="xs" variant="secondary" onClick={() => void chooseDirectory()}>
-                        选择具体目录
-                      </Button>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <div className="w-full max-w-2xl mx-auto px-1 py-2 space-y-6">
-                  {/* Recent Search History */}
-                  {searchHistory.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-caption font-medium text-tertiary">
-                        <span className="inline-flex items-center gap-1.5">
-                          <Clock size={13} strokeWidth={1.75} />
-                          <span>最近搜索</span>
-                        </span>
-                        <Button
-                          size="xs"
-                          variant="plain"
-                          icon={<Trash2 size={12} strokeWidth={1.75} />}
-                          onClick={() => {
-                            setSearchHistory([])
-                            writeStringListPref(HISTORY_STORAGE_KEY, [])
-                          }}
-                        >
-                          清空
-                        </Button>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {searchHistory.map((item) => (
-                          <Button
-                            key={item}
-                            size="xs"
-                            variant="secondary"
-                            className="max-w-[220px]"
-                            onClick={() => {
-                              changeQuery(item)
-                              inputRef.current?.focus({ preventScroll: true })
-                            }}
-                          >
-                            <span className="truncate">{item}</span>
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Pinned & Recent Directories */}
-                  {savedDirs.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-1.5 text-caption font-medium text-tertiary">
-                        <FolderOpen size={13} strokeWidth={1.75} />
-                        <span>常用目录</span>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {savedDirs.map(({ path: dirPath, pinned }) => (
-                          <div
-                            key={dirPath}
-                            className="group flex items-center justify-between gap-2 rounded-lg border border-separator/70 bg-list/40 hover:bg-subtle/70 px-3 py-2 transition-colors"
-                          >
-                            <button
-                              type="button"
-                              className="min-w-0 flex-1 text-left"
-                              title={dirPath}
-                              onClick={() => applyDirectoryScope(dirPath, true)}
-                            >
-                              <div className="truncate text-footnote font-medium text-primary">
-                                {shortDirLabel(dirPath)}
-                              </div>
-                              <div className="truncate text-caption text-tertiary">
-                                {formatCompactDirPath(dirPath, homeDirPrefix)}
-                              </div>
-                            </button>
-                            <IconButton
-                              size="xs"
-                              label={pinned ? '取消固定目录' : '固定常用目录'}
-                              active={pinned}
-                              className={
-                                pinned
-                                  ? 'shrink-0'
-                                  : 'shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity'
-                              }
-                              onClick={() => togglePinDir(dirPath)}
-                            >
-                              <Pin size={12} strokeWidth={1.75} className={pinned ? 'fill-current' : ''} />
-                            </IconButton>
-                          </div>
-                        ))}
-                        {savedDirs.length % 2 === 1 && (
-                          <button
-                            type="button"
-                            data-composite-row
-                            disabled={choosing}
-                            onClick={() => void chooseDirectory()}
-                            className="mv-keyboard-focus hidden sm:flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-separator-strong/70 hover:border-accent/50 hover:bg-subtle/50 px-3 py-2 text-caption font-medium text-tertiary hover:text-primary transition-colors disabled:opacity-40"
-                          >
-                            <Plus size={13} strokeWidth={1.75} />
-                            <span>添加常用目录…</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Subtle Inline Syntax Strip */}
-                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-separator/60 text-caption text-tertiary">
-                    <span className="shrink-0 mr-0.5">快捷语法</span>
-                    {SYNTAX_HINTS.map((hint) => (
-                      <Button
-                        key={hint.label}
-                        type="button"
-                        size="xs"
-                        variant="plain"
-                        title={hint.tip}
-                        className="font-mono"
-                        onClick={() => {
-                          const next = query.trim() ? `${query.trim()} ${hint.label}` : hint.label
-                          changeQuery(next)
-                          inputRef.current?.focus({ preventScroll: true })
-                        }}
-                      >
-                        {hint.label}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
         </div>
 
         {/* Attachment Insert Confirmation Strip (Single OR Batch) */}
@@ -2742,23 +2798,22 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
         {/* Equal-height Bottom Action Bar */}
         <div className="mv-plugin-statusbar flex min-h-[42px] shrink-0 flex-wrap items-center justify-between gap-2 px-3.5 py-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 text-caption text-secondary tabular-nums" aria-live="polite">
-            {(queryPending || result) && (
-              <span className="min-w-[56px]">
-                {queryPending
-                  ? isListingMode
-                    ? '读取中…'
-                    : '搜索中…'
-                  : result
-                    ? `${
-                        isListingMode && typeof result.totalCount === 'number' && result.totalCount > items.length
-                          ? `显示 ${items.length} / ${result.totalCount} 项`
-                          : `${items.length} 项`
-                      }${
-                        searchElapsedMs !== null ? ` · ${searchElapsedMs} ms` : ''
-                      }${result.recursive ? ' · 含子目录' : ''}${
-                        result.mode === 'content' && result.scannedFiles ? `（扫 ${result.scannedFiles} 文件）` : ''
-                      }${result.limited ? (isListingMode ? ' · 已达上限' : ' · 部分结果') : ''}`
-                    : ''}
+            {(showLoading || result) && (
+              <span>
+                {showLoading ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Loader2 size={12} strokeWidth={2} className="animate-spin text-accent shrink-0" aria-hidden="true" />
+                    <span>{isListingMode ? '读取中…' : '搜索中…'}</span>
+                  </span>
+                ) : result ? (
+                  `${
+                    isListingMode && typeof result.totalCount === 'number' && result.totalCount > items.length
+                      ? `显示 ${items.length} / ${result.totalCount} 项`
+                      : `${items.length} 项`
+                  }${result.recursive ? ' · 含子目录' : ''}${
+                    result.mode === 'content' && result.scannedFiles ? `（扫 ${result.scannedFiles} 文件）` : ''
+                  }${result.limited ? (isListingMode ? ' · 已达上限' : ' · 部分结果') : ''}`
+                ) : null}
               </span>
             )}
             {multiSelect ? (
@@ -2840,9 +2895,12 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={resultStale}
+                    disabled={showLoading}
                     icon={<Copy size={14} strokeWidth={1.75} />}
-                    onClick={() => void copyText(selected.path, '路径')}
+                    onClick={() => {
+                      if (resultStale) return
+                      void copyText(selected.path, '路径')
+                    }}
                   >
                     复制路径
                   </Button>
@@ -2851,8 +2909,11 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={resultStale}
-                    onClick={() => void runOpenAction(selected, 'reveal')}
+                    disabled={showLoading}
+                    onClick={() => {
+                      if (resultStale) return
+                      void runOpenAction(selected, 'reveal')
+                    }}
                   >
                     定位
                   </Button>
@@ -2862,16 +2923,22 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                     <Button
                       size="sm"
                       variant="secondary"
-                      disabled={resultStale}
-                      onClick={() => void runOpenAction(selected, 'open')}
+                      disabled={showLoading}
+                      onClick={() => {
+                        if (resultStale) return
+                        void runOpenAction(selected, 'open')
+                      }}
                     >
                       打开目录
                     </Button>
                     <Button
                       size="sm"
                       variant="primary"
-                      disabled={resultStale}
-                      onClick={() => navigateBrowseDirectory(selected.path)}
+                      disabled={showLoading}
+                      onClick={() => {
+                        if (resultStale) return
+                        navigateBrowseDirectory(selected.path)
+                      }}
                     >
                       进入目录
                     </Button>
@@ -2880,8 +2947,9 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                   <Button
                     size="sm"
                     variant="primary"
-                    disabled={resultStale}
+                    disabled={showLoading}
                     onClick={() => {
+                      if (resultStale) return
                       const mode: FolderSearchOpenMode = actionMeta.canOpenFile || actionMeta.isNormalFolder ? 'open' : 'reveal'
                       void runOpenAction(selected, mode)
                     }}
@@ -2893,14 +2961,15 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                   ref={moreBtnRef}
                   size="sm"
                   variant="secondary"
-                  disabled={resultStale}
+                  disabled={showLoading}
                   aria-label="更多文件操作"
                   icon={<MoreHorizontal size={14} strokeWidth={1.75} />}
-                  onClick={() =>
+                  onClick={() => {
+                    if (resultStale) return
                     setMenuState((prev) =>
                       prev?.entry.path === selected.path ? null : { entry: selected, anchorEl: moreBtnRef.current, anchorPoint: null }
                     )
-                  }
+                  }}
                 >
                   更多
                 </Button>
