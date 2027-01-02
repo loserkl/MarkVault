@@ -53,6 +53,7 @@ import {
   type DiskVolumeInfo
 } from '@shared/diskAnalyzer'
 import { DISK_ANALYZER_PLUGIN_ID } from '@shared/workbenchPlugins'
+import { useStoredChoice } from '../../utils/prefs'
 import {
   Button,
   Checkbox,
@@ -215,9 +216,17 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
 
   const [navHistory, setNavHistory] = useState<string[]>([])
   const [navIndex, setNavIndex] = useState(-1)
-  const [viewMode, setViewMode] = useState<ViewMode>('sunburst')
+  const [viewMode, setViewMode] = useStoredChoice<ViewMode>(
+    'mv:diskAnalyzer:viewMode',
+    ['sunburst', 'treemap', 'categories', 'top-files'] as const,
+    'sunburst'
+  )
   // Default to actual allocated disk usage so sparse/VM/iCloud files (e.g. Docker.raw) never inflate totals past physical disk capacity.
-  const [metric, setMetric] = useState<DiskSizeMetric>('allocated')
+  const [metric, setMetric] = useStoredChoice<DiskSizeMetric>(
+    'mv:diskAnalyzer:metric',
+    ['allocated', 'logical'] as const,
+    'allocated'
+  )
   const [workspaceDragOver, setWorkspaceDragOver] = useState(false)
   const [hoveredPath, setHoveredPath] = useState<string | null>(null)
   const [selectedPath, setSelectedPath] = useState<string | null>(null)

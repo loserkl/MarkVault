@@ -146,6 +146,7 @@ import {
   ConfigStore,
   describeUnavailableSecretStorage,
   isExecutableReplacedOnDisk,
+  type PersistedMainWindowPref,
   type PersistedPluginWindowPref,
   type SecretCryptoAdapter
 } from './core/configStore'
@@ -409,6 +410,9 @@ let mainWindow: BrowserWindow | null = null
 let hasCreatedMainWindowOnce = false
 let mainWindowNeedsInitialMaximize = false
 let mainWindowRestoreBounds: Electron.Rectangle | null = null
+let mainWindowPrefCache: PersistedMainWindowPref | null = null
+let pendingMainWindowPrefPatch: Partial<Omit<PersistedMainWindowPref, 'updatedAt'>> | null = null
+let mainWindowPrefSaveTimer: ReturnType<typeof setTimeout> | null = null
 let lastSentMainWindowMaximized: boolean | null = null
 let widgetWindow: BrowserWindow | null = null
 let widgetContentPainted = false
@@ -8243,17 +8247,127 @@ function broadcastMainWindowMaximized(win: BrowserWindow, force = false): boolea
   return expanded
 }
 
+function hydrateMainWindowPreference(): void {
+  if (!configStore) return
+  mainWindowPrefCache = configStore.getMainWindowPref() ?? null
+}
+
+function flushPendingMainWindowPref(): void {
+  if (mainWindowPrefSaveTimer) {
+    clearTimeout(mainWindowPrefSaveTimer)
+    mainWindowPrefSaveTimer = null
+  }
+  if (!pendingMainWindowPrefPatch || !configStore) return
+  const patch = pendingMainWindowPrefPatch
+  pendingMainWindowPrefPatch = null
+  try {
+    configStore.updateMainWindowPref(patch)
+  } catch (err) {
+    console.error('[main-window-prefs] Failed to persist main window preferences:', err)
+  }
+}
+
+function scheduleMainWindowPrefPersist(
+  patch: Partial<Omit<PersistedMainWindowPref, 'updatedAt'>>
+): void {
+  pendingMainWindowPrefPatch = pendingMainWindowPrefPatch
+    ? { ...pendingMainWindowPrefPatch, ...patch }
+    : { ...patch }
+  if (mainWindowPrefSaveTimer) {
+    clearTimeout(mainWindowPrefSaveTimer)
+  }
+  mainWindowPrefSaveTimer = setTimeout(() => {
+    mainWindowPrefSaveTimer = null
+    flushPendingMainWindowPref()
+  }, PLUGIN_WINDOW_PREFS_SAVE_DEBOUNCE_MS)
+  mainWindowPrefSaveTimer.unref?.()
+}
+
+function rememberMainWindowMaximized(maximized: boolean): void {
+  if (mainWindowPrefCache?.maximized === maximized) return
+  mainWindowPrefCache = {
+    ...(mainWindowPrefCache ?? { updatedAt: 0 }),
+    maximized,
+    updatedAt: Date.now()
+  }
+  scheduleMainWindowPrefPersist({ maximized })
+}
+
+function rememberMainWindowBounds(bounds: Electron.Rectangle, maximized?: boolean): void {
+  const width = Math.round(bounds.width)
+  const height = Math.round(bounds.height)
+  const x = Math.round(bounds.x)
+  const y = Math.round(bounds.y)
+  if (width < 720 || height < 560 || width > 8192 || height > 8192) return
+  mainWindowRestoreBounds = { x, y, width, height }
+  const prev = mainWindowPrefCache
+  const nextMax = maximized !== undefined ? maximized : prev?.maximized
+  if (
+    prev &&
+    prev.x === x &&
+    prev.y === y &&
+    prev.width === width &&
+    prev.height === height &&
+    prev.maximized === nextMax
+  ) {
+    return
+  }
+  const patch: Partial<Omit<PersistedMainWindowPref, 'updatedAt'>> = { x, y, width, height }
+  if (maximized !== undefined) patch.maximized = maximized
+  mainWindowPrefCache = {
+    ...(prev ?? { updatedAt: 0 }),
+    ...patch,
+    updatedAt: Date.now()
+  }
+  scheduleMainWindowPrefPersist(patch)
+}
+
+function resolveInitialMainWindowBounds(saved: PersistedMainWindowPref | null): Electron.Rectangle {
+  const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  if (saved?.width && saved?.height) {
+    if (typeof saved.x === 'number' && typeof saved.y === 'number') {
+      const targetDisplay =
+        screen.getDisplayMatching({
+          x: saved.x,
+          y: saved.y,
+          width: saved.width,
+          height: saved.height
+        }) || screen.getPrimaryDisplay()
+      const wa = targetDisplay.workArea
+      const width = Math.min(wa.width, Math.max(720, saved.width))
+      const height = Math.min(wa.height, Math.max(560, saved.height))
+      const x = Math.min(Math.max(saved.x, wa.x), wa.x + wa.width - width)
+      const y = Math.min(Math.max(saved.y, wa.y), wa.y + wa.height - height)
+      return { x, y, width, height }
+    }
+    const fitted = fitWindowToWorkArea(
+      cursorDisplay.workArea,
+      { width: saved.width, height: saved.height },
+      { width: 720, height: 560 }
+    )
+    return { x: fitted.x, y: fitted.y, width: fitted.width, height: fitted.height }
+  }
+  const fitted = fitWindowToWorkArea(
+    cursorDisplay.workArea,
+    { width: 1360, height: 860 },
+    { width: 720, height: 560 }
+  )
+  return { x: fitted.x, y: fitted.y, width: fitted.width, height: fitted.height }
+}
+
 function createWindow(): void {
   const isProcessResume = hasCreatedMainWindowOnce
   hasCreatedMainWindowOnce = true
-  mainWindowNeedsInitialMaximize = true
-  mainWindowRestoreBounds = null
+  const savedPref = mainWindowPrefCache ?? configStore?.getMainWindowPref() ?? null
+  mainWindowNeedsInitialMaximize = savedPref?.maximized !== false
+  const bounds = resolveInitialMainWindowBounds(savedPref)
+  mainWindowRestoreBounds = savedPref?.width && savedPref?.height ? { ...bounds } : null
   lastSentMainWindowMaximized = null
   const isMac = process.platform === 'darwin'
-  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-  const bounds = fitWindowToWorkArea(display.workArea, { width: 1360, height: 860 }, { width: 720, height: 560 })
   mainWindow = new BrowserWindow({
     ...bounds,
+    minWidth: 720,
+    minHeight: 560,
     show: false,
     title: 'MarkVault',
     acceptFirstMouse: true,
@@ -8295,14 +8409,19 @@ function createWindow(): void {
 
   mainWindow.once('ready-to-show', () => {
     if (startHiddenAtBoot || !mainWindow || mainWindow.isDestroyed()) return
+    const shouldMaximize = mainWindowNeedsInitialMaximize
     mainWindowNeedsInitialMaximize = false
-    if (process.platform === 'darwin') {
-      suppressWindowOpacityForIsolation(mainWindow)
-      mainWindow.show()
-      if (!mainWindow.isMaximized()) mainWindow.maximize()
-      restoreWindowOpacityForReveal(mainWindow)
+    if (shouldMaximize) {
+      if (process.platform === 'darwin') {
+        suppressWindowOpacityForIsolation(mainWindow)
+        mainWindow.show()
+        if (!mainWindow.isMaximized()) mainWindow.maximize()
+        restoreWindowOpacityForReveal(mainWindow)
+      } else {
+        if (!mainWindow.isMaximized()) mainWindow.maximize()
+        mainWindow.show()
+      }
     } else {
-      if (!mainWindow.isMaximized()) mainWindow.maximize()
       mainWindow.show()
     }
     mainWindow.focus()
@@ -8311,34 +8430,64 @@ function createWindow(): void {
 
   mainWindow.on('maximize', () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isVisible() && !mainWindowNeedsInitialMaximize) {
+        rememberMainWindowMaximized(true)
+      }
       broadcastMainWindowMaximized(mainWindow)
     }
   })
   mainWindow.on('unmaximize', () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isVisible() && !mainWindowNeedsInitialMaximize) {
+        const b = mainWindow.getBounds()
+        const wa = screen.getDisplayMatching(b).workArea
+        if (isMeaningfullySmallerThanWorkArea(b, wa)) {
+          rememberMainWindowBounds(b, false)
+        } else {
+          rememberMainWindowMaximized(false)
+        }
+      }
       broadcastMainWindowMaximized(mainWindow)
     }
   })
   mainWindow.on('enter-full-screen', () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isVisible() && !mainWindowNeedsInitialMaximize) {
+        rememberMainWindowMaximized(true)
+      }
       broadcastMainWindowMaximized(mainWindow)
     }
   })
   mainWindow.on('leave-full-screen', () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isVisible() && !mainWindowNeedsInitialMaximize) {
+        rememberMainWindowMaximized(mainWindow.isMaximized())
+      }
       broadcastMainWindowMaximized(mainWindow)
     }
   })
   mainWindow.on('resized', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return
-    if (!isMainWindowExpanded(mainWindow)) {
+    if (mainWindow.isVisible() && !mainWindowNeedsInitialMaximize && !isMainWindowExpanded(mainWindow)) {
       const b = mainWindow.getBounds()
       const wa = screen.getDisplayMatching(b).workArea
       if (isMeaningfullySmallerThanWorkArea(b, wa)) {
-        mainWindowRestoreBounds = b
+        rememberMainWindowBounds(b, false)
+      } else {
+        rememberMainWindowMaximized(true)
       }
     }
     broadcastMainWindowMaximized(mainWindow)
+  })
+  mainWindow.on('moved', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    if (mainWindow.isVisible() && !mainWindowNeedsInitialMaximize && !isMainWindowExpanded(mainWindow)) {
+      const b = mainWindow.getBounds()
+      const wa = screen.getDisplayMatching(b).workArea
+      if (isMeaningfullySmallerThanWorkArea(b, wa)) {
+        rememberMainWindowBounds(b)
+      }
+    }
   })
 
   mainWindow.on('focus', () => {
@@ -8660,6 +8809,9 @@ function registerIpcHandlers(): void {
       const wa = screen.getDisplayMatching(current).workArea
       if (!isMeaningfullySmallerThanWorkArea(current, wa)) {
         mainWindow.setBounds(target, process.platform === 'darwin')
+        rememberMainWindowBounds(target, false)
+      } else {
+        rememberMainWindowBounds(current, false)
       }
       broadcastMainWindowMaximized(mainWindow, true)
       return false
@@ -8667,7 +8819,9 @@ function registerIpcHandlers(): void {
     const current = mainWindow.getBounds()
     const wa = screen.getDisplayMatching(current).workArea
     if (isMeaningfullySmallerThanWorkArea(current, wa)) {
-      mainWindowRestoreBounds = current
+      rememberMainWindowBounds(current, true)
+    } else {
+      rememberMainWindowMaximized(true)
     }
     mainWindow.maximize()
     broadcastMainWindowMaximized(mainWindow, true)
@@ -14458,6 +14612,7 @@ if (gotSingleInstanceLock) {
 app.whenReady().then(async () => {
   if (!gotSingleInstanceLock) return
   configStore = new ConfigStore(app.getPath('userData'), createOsCryptoAdapter())
+  hydrateMainWindowPreference()
   hydratePluginWindowPreferences()
   networkGuard.setStrictOfflineMode(configStore.getPrivacyNetworkConfig().strictOfflineMode)
   networkGuard.installSessionGuard(session.defaultSession, 'renderer', {
@@ -15595,6 +15750,7 @@ app.on('before-quit', (event) => {
       }
       closeFloatingAlertWindow()
       closeFloatingOrbWindow(false)
+      flushPendingMainWindowPref()
       flushPendingPluginWindowPrefs()
       closeAllStandalonePluginWindows()
       await mcpBridgeService?.stop().catch(() => undefined)

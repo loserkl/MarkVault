@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { ClipboardPaste, Eraser, Sparkles, Table2 } from 'lucide-react'
 import { formatSelectedTableColumns } from '@shared/waveEBuiltinHelpers'
 import { Button, Checkbox, FilterChip, SegmentedControl, Switch } from '../../ui'
+import { useStoredChoice } from '../../utils/prefs'
 import {
   makePastedTable,
   type TablePasteAlign,
@@ -32,8 +33,16 @@ export default function TablePasteTool(tool: WorkbenchToolProps) {
   useInitialToolText(tool.initialText, setSource)
   const [delimiterMode, setDelimiterMode] = useState<'auto' | 'tsv' | 'csv'>('auto')
   const [hasHeader, setHasHeader] = useState(true)
-  const [align, setAlign] = useState<TablePasteAlign>('left')
-  const [format, setFormat] = useState<TablePasteFormat>('markdown')
+  const [align, setAlign] = useStoredChoice<TablePasteAlign>(
+    'mv:tablePaste:align',
+    ['left', 'center', 'right'] as const,
+    'left'
+  )
+  const [format, setFormat] = useStoredChoice<TablePasteFormat>(
+    'mv:tablePaste:format',
+    ['markdown', 'html', 'csv', 'tsv'] as const,
+    'markdown'
+  )
   const [viewMode, setViewMode] = useState<'code' | 'preview'>('code')
   const [excludedColIndices, setExcludedColIndices] = useState<number[]>([])
   const [dismissedError, setDismissedError] = useState('')

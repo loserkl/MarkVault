@@ -82,6 +82,58 @@ function normalizeFloatingAutoCloseSeconds(raw: unknown): number {
   return DEFAULT_FLOATING_AUTO_CLOSE_SECONDS
 }
 
+export interface PersistedMainWindowPref {
+  x?: number
+  y?: number
+  width?: number
+  height?: number
+  maximized?: boolean
+  updatedAt: number
+}
+
+const MAIN_WINDOW_MIN_WIDTH = 720
+const MAIN_WINDOW_MIN_HEIGHT = 560
+const MAIN_WINDOW_MAX_DIM = 8192
+const MAIN_WINDOW_MAX_COORD = 16384
+
+function sanitizeMainWindowPref(raw: unknown): PersistedMainWindowPref | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const obj = raw as Partial<PersistedMainWindowPref>
+  const pref: PersistedMainWindowPref = {
+    updatedAt:
+      typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) && obj.updatedAt >= 0
+        ? Math.round(obj.updatedAt)
+        : 0
+  }
+  const rawW = typeof obj.width === 'number' && Number.isFinite(obj.width) ? Math.round(obj.width) : NaN
+  const rawH = typeof obj.height === 'number' && Number.isFinite(obj.height) ? Math.round(obj.height) : NaN
+  if (
+    rawW >= MAIN_WINDOW_MIN_WIDTH &&
+    rawW <= MAIN_WINDOW_MAX_DIM &&
+    rawH >= MAIN_WINDOW_MIN_HEIGHT &&
+    rawH <= MAIN_WINDOW_MAX_DIM
+  ) {
+    pref.width = rawW
+    pref.height = rawH
+    const rawX = typeof obj.x === 'number' && Number.isFinite(obj.x) ? Math.round(obj.x) : NaN
+    const rawY = typeof obj.y === 'number' && Number.isFinite(obj.y) ? Math.round(obj.y) : NaN
+    if (
+      rawX >= -MAIN_WINDOW_MAX_COORD &&
+      rawX <= MAIN_WINDOW_MAX_COORD &&
+      rawY >= -MAIN_WINDOW_MAX_COORD &&
+      rawY <= MAIN_WINDOW_MAX_COORD
+    ) {
+      pref.x = rawX
+      pref.y = rawY
+    }
+  }
+  if (typeof obj.maximized === 'boolean') {
+    pref.maximized = obj.maximized
+  }
+  if (pref.width === undefined && pref.maximized === undefined) return undefined
+  return pref
+}
+
 export interface PersistedPluginWindowPref {
   width?: number
   height?: number
@@ -306,6 +358,7 @@ interface PersistedAppConfig {
   webToolCredentials?: PersistedWebToolCredential[]
   webToolZoomFactors?: Record<string, number>
   webToolBookmarks?: Record<string, WebToolBookmarkItem[]>
+  mainWindowPrefs?: PersistedMainWindowPref
   pluginWindowPrefs?: Record<string, PersistedPluginWindowPref>
   historyRetention?: HistoryRetentionConfig
   updatePrefs?: UpdatePreferences
@@ -673,6 +726,7 @@ export class ConfigStore {
           webhookChannels: sanitizePersistedWebhookChannels(parsed.webhookChannels),
           webToolZoomFactors: sanitizeWebToolZoomFactors(parsed.webToolZoomFactors),
           webToolBookmarks: sanitizeWebToolBookmarks(parsed.webToolBookmarks),
+          mainWindowPrefs: sanitizeMainWindowPref(parsed.mainWindowPrefs),
           pluginWindowPrefs: sanitizePluginWindowPrefs(parsed.pluginWindowPrefs),
           recentVaults: Array.isArray(parsed.recentVaults) ? parsed.recentVaults : [],
           vaultGitConfigs: parsed.vaultGitConfigs || {}
@@ -1327,6 +1381,75 @@ export class ConfigStore {
     }
     if (!changed) return false
     this.data.pluginWindowPrefs = sanitizePluginWindowPrefs(next)
+    this.save()
+    return true
+  }
+
+  public getMainWindowPref(): PersistedMainWindowPref | undefined {
+    const raw = this.data.mainWindowPrefs
+    return raw ? { ...raw } : undefined
+  }
+
+  public updateMainWindowPref(
+    patch: Partial<Omit<PersistedMainWindowPref, 'updatedAt'>>
+  ): boolean {
+    if (!patch || typeof patch !== 'object') return false
+    const prev = this.data.mainWindowPrefs
+    let nextW = prev?.width
+    let nextH = prev?.height
+    let nextX = prev?.x
+    let nextY = prev?.y
+    if (patch.width !== undefined || patch.height !== undefined) {
+      const w = typeof patch.width === 'number' && Number.isFinite(patch.width) ? Math.round(patch.width) : NaN
+      const h = typeof patch.height === 'number' && Number.isFinite(patch.height) ? Math.round(patch.height) : NaN
+      if (
+        w >= MAIN_WINDOW_MIN_WIDTH &&
+        w <= MAIN_WINDOW_MAX_DIM &&
+        h >= MAIN_WINDOW_MIN_HEIGHT &&
+        h <= MAIN_WINDOW_MAX_DIM
+      ) {
+        nextW = w
+        nextH = h
+      }
+    }
+    if (nextW !== undefined && nextH !== undefined && (patch.x !== undefined || patch.y !== undefined)) {
+      const x = typeof patch.x === 'number' && Number.isFinite(patch.x) ? Math.round(patch.x) : NaN
+      const y = typeof patch.y === 'number' && Number.isFinite(patch.y) ? Math.round(patch.y) : NaN
+      if (
+        x >= -MAIN_WINDOW_MAX_COORD &&
+        x <= MAIN_WINDOW_MAX_COORD &&
+        y >= -MAIN_WINDOW_MAX_COORD &&
+        y <= MAIN_WINDOW_MAX_COORD
+      ) {
+        nextX = x
+        nextY = y
+      }
+    }
+    const nextMax = typeof patch.maximized === 'boolean' ? patch.maximized : prev?.maximized
+    if (nextW === undefined && nextMax === undefined) return false
+    if (
+      prev &&
+      prev.x === nextX &&
+      prev.y === nextY &&
+      prev.width === nextW &&
+      prev.height === nextH &&
+      prev.maximized === nextMax
+    ) {
+      return false
+    }
+    const merged: PersistedMainWindowPref = { updatedAt: Date.now() }
+    if (nextW !== undefined && nextH !== undefined) {
+      merged.width = nextW
+      merged.height = nextH
+      if (nextX !== undefined && nextY !== undefined) {
+        merged.x = nextX
+        merged.y = nextY
+      }
+    }
+    if (nextMax !== undefined) {
+      merged.maximized = nextMax
+    }
+    this.data.mainWindowPrefs = sanitizeMainWindowPref(merged)
     this.save()
     return true
   }
