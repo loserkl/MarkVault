@@ -1355,7 +1355,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               </div>
             </div>
 
-            <SatinCollapse open={batchMode}>
+            <SatinCollapse open={batchMode} className="shrink-0">
               <div className="shrink-0 px-5 py-2 border-b border-separator/70 bg-window">
                 <PluginBatchActionBar
                   selectedPlugins={selectedPluginRecords}

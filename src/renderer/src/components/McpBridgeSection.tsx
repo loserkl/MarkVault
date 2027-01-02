@@ -144,6 +144,14 @@ let cachedMcpState: {
   folderPaths: string[]
 } | null = null
 
+function updateMcpCache(nextStatus: McpBridgeStatus, nextSnippets?: McpBridgeClientSnippets | null): void {
+  cachedMcpState = {
+    status: nextStatus,
+    snippets: nextSnippets !== undefined ? nextSnippets : cachedMcpState?.snippets ?? null,
+    folderPaths: cachedMcpState?.folderPaths ?? []
+  }
+}
+
 export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) => {
   const [status, setStatus] = useState<McpBridgeStatus | null>(() => cachedMcpState?.status ?? null)
   const [snippets, setSnippets] = useState<McpBridgeClientSnippets | null>(() => cachedMcpState?.snippets ?? null)
@@ -219,12 +227,14 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
     let active = true
     void loadAll()
     const unsub = window.api.onMcpBridgeStatusChanged((next) => {
+      updateMcpCache(next)
       if (!active) return
       setStatus(next)
       setPortDraft(String(next.preferredPort || DEFAULT_MCP_BRIDGE_PORT))
       void window.api
         .getMcpBridgeSnippets()
         .then((s) => {
+          updateMcpCache(next, s)
           if (active) setSnippets(s)
         })
         .catch(() => undefined)
@@ -251,6 +261,7 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
         const next = await window.api.updateMcpBridgeConfig(patch)
         setStatus(next)
         const nextSnippets = await window.api.getMcpBridgeSnippets()
+        updateMcpCache(next, nextSnippets)
         setSnippets(nextSnippets)
         if (next.lastError) {
           onToast(`MCP 启动异常：${next.lastError}`, 'error')
@@ -272,6 +283,7 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
       const next = await window.api.rotateMcpBridgeToken()
       setStatus(next)
       const nextSnippets = await window.api.getMcpBridgeSnippets()
+      updateMcpCache(next, nextSnippets)
       setSnippets(nextSnippets)
       onToast('已刷新密钥', 'success')
     } catch (err) {
@@ -285,6 +297,7 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
     setBusy(true)
     try {
       const next = await window.api.clearMcpBridgeActivity()
+      updateMcpCache(next)
       setStatus(next)
       setActivityFilter('all')
       onToast('已清空调用日志', 'success')
