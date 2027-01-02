@@ -55,6 +55,23 @@ export interface AgentWorkspaceAdapter {
   setNoteTags: (noteId: string, tags: string[]) => boolean
   createReminder: (params: { title: string; dueAt?: number | null; note?: string }) => { id: string }
   deleteReminder: (id: string) => boolean
+  listPlugins?: () => Array<{
+    id: string
+    name: string
+    description: string
+    kind: string
+    enabled: boolean
+    aiGenerated?: boolean
+  }>
+  installHtmlPlugin?: (params: {
+    id: string
+    name: string
+    description: string
+    htmlSource: string
+    category?: 'developer' | 'data' | 'text' | 'format'
+    icon?: string
+  }) => { id: string; name: string }
+  uninstallPlugin?: (pluginId: string) => boolean
 }
 
 export const AI_WORKSPACE_TOOLS: readonly AiToolDefinition[] = [
@@ -190,6 +207,35 @@ export const AI_WORKSPACE_TOOLS: readonly AiToolDefinition[] = [
       },
       required: ['title']
     }
+  },
+  {
+    name: 'list_plugins',
+    description: '列出 MarkVault 中当前已安装的内置与本地 AI 插件',
+    parameters: { type: 'object', properties: {} }
+  },
+  {
+    name: 'create_plugin',
+    description:
+      '提议创建并安装一个单文件离线 HTML/CSS/JS 插件到 MarkVault（加入操作卡片，用户一键确认即可安装并打开）。HTML 必须自包含、零外链/CDN、无网络请求（离线 CSP connect-src none）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '可选英文插件 ID，如 ai.countdown（会自动规范为 ai.* 前缀）' },
+        name: { type: 'string', description: '简洁的中文或英文插件名称（不超过 40 字）' },
+        description: { type: 'string', description: '一句话功能简介' },
+        category: {
+          type: 'string',
+          enum: ['developer', 'data', 'text', 'format'],
+          description: '分类，默认 format'
+        },
+        icon: { type: 'string', description: '可选图标名，默认 sparkles' },
+        htmlSource: {
+          type: 'string',
+          description: '完整的单文件 HTML 源码（含 <!DOCTYPE html>、<style>、<script>，禁止外链资源与 fetch）'
+        }
+      },
+      required: ['name', 'htmlSource']
+    }
   }
 ]
 
@@ -198,8 +244,36 @@ const WRITE_TOOL_NAMES = new Set<AiPendingActionKind>([
   'append_to_note',
   'update_note',
   'add_tags',
-  'create_reminder'
+  'create_reminder',
+  'create_plugin'
 ])
+
+function stripOuterHtmlFence(raw: string): string {
+  const trimmed = raw.trim()
+  const fence = /^```(?:html|htm)?\s*\r?\n([\s\S]*?)\r?\n```$/i.exec(trimmed)
+  return fence ? fence[1].trim() : trimmed
+}
+
+function normalizeAiPluginId(rawId: unknown, fallbackName: string): string {
+  const base = typeof rawId === 'string' && rawId.trim() ? rawId.trim() : fallbackName
+  let slug = base
+    .toLowerCase()
+    .replace(/^builtin\./i, '')
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/[-_.]{2,}/g, '-')
+    .replace(/^[-_.]+|[-_.]+$/g, '')
+  if (!slug || slug.length < 2) {
+    slug = `tool-${crypto.randomUUID().slice(0, 8)}`
+  }
+  if (!slug.startsWith('ai.')) {
+    slug = `ai.${slug.replace(/^ai[-_]/i, '')}`
+  }
+  slug = slug.slice(0, 64).replace(/[-_.]+$/g, '')
+  if (!/^[a-zA-Z0-9._-]{2,64}$/.test(slug) || slug.startsWith('builtin.')) {
+    return `ai.tool-${crypto.randomUUID().slice(0, 8)}`
+  }
+  return slug
+}
 
 function safeParseArgs(raw: string): Record<string, unknown> {
   try {
@@ -316,6 +390,41 @@ function stageWriteAction(
     }
   }
 
+  if (name === 'create_plugin') {
+    const pluginName = String(args.name || '').trim().slice(0, 40)
+    const description = String(args.description || '').trim().slice(0, 140)
+    const rawHtml = typeof args.htmlSource === 'string' ? args.htmlSource : typeof args.html === 'string' ? args.html : ''
+    const htmlSource = stripOuterHtmlFence(rawHtml)
+    if (!pluginName) return { toolResponse: JSON.stringify({ error: '插件名称 name 不能为空' }) }
+    const rawIdArg = typeof args.id === 'string' ? args.id.trim() : ''
+    if (rawIdArg.toLowerCase().startsWith('builtin.')) {
+      return { toolResponse: JSON.stringify({ error: '插件 id 不得使用 builtin.* 保留前缀' }) }
+    }
+    const byteLen = Buffer.byteLength(htmlSource, 'utf8')
+    if (htmlSource.length < 20) {
+      return { toolResponse: JSON.stringify({ error: 'htmlSource 内容过短，请提供完整的单文件 HTML 插件源码' }) }
+    }
+    if (byteLen > 300 * 1024) {
+      return { toolResponse: JSON.stringify({ error: 'htmlSource 超过 300 KB 上限，请精简源码后重试' }) }
+    }
+    const pluginId = normalizeAiPluginId(rawIdArg, pluginName)
+    const category =
+      args.category === 'developer' || args.category === 'data' || args.category === 'text' || args.category === 'format'
+        ? args.category
+        : 'format'
+    const icon = typeof args.icon === 'string' && args.icon.trim() ? args.icon.trim() : 'sparkles'
+    return {
+      item: {
+        id,
+        kind: 'create_plugin',
+        title: `安装本地插件「${pluginName}」`,
+        detail: `${description || '单文件离线交互插件'} · ${(byteLen / 1024).toFixed(1)} KB`,
+        payload: { id: pluginId, name: pluginName, description, htmlSource, category, icon }
+      },
+      toolResponse: JSON.stringify({ staged: true, actionId: id, pluginId, note: '已生成一键安装卡片，等待用户确认安装' })
+    }
+  }
+
   return { toolResponse: JSON.stringify({ error: `未知写入工具: ${name}` }) }
 }
 
@@ -420,6 +529,20 @@ function runReadTool(
     }
   }
 
+  if (name === 'list_plugins') {
+    const plugins = (workspace.listPlugins?.() ?? []).slice(0, 40)
+    return {
+      trace: {
+        id: traceId,
+        name,
+        kind: 'read',
+        resultCount: plugins.length,
+        summary: `查看了 ${plugins.length} 个已安装插件`
+      },
+      toolResponse: JSON.stringify({ plugins })
+    }
+  }
+
   return {
     trace: { id: traceId, name, kind: 'read', summary: `未知工具 ${name}`, resultCount: 0 },
     toolResponse: JSON.stringify({ error: `未知工具 ${name}` })
@@ -437,6 +560,7 @@ export async function runAgentToolLoop(params: {
   target: ResolvedAiTarget
   messages: AiChatMessage[]
   workspace: AgentWorkspaceAdapter
+  toolScope?: 'all' | 'plugins-only'
   redactSensitive?: boolean
   reasoningEffort?: AiReasoningEffort
   signal?: AbortSignal
@@ -459,51 +583,74 @@ export async function runAgentToolLoop(params: {
   let fullReasoning = ''
   let totalUsage: AiTokenUsage | undefined
   let toolCallsUsed = 0
+  const toolScope = params.toolScope ?? 'all'
 
   for (let round = 0; round < MAX_AGENT_TOOL_ROUNDS; round++) {
     let roundToolCalls: AiToolCall[] = []
     let roundText = ''
 
-      const activeTools = params.generateImage
-        ? [...AI_WORKSPACE_TOOLS]
-        : AI_WORKSPACE_TOOLS.filter((t) => t.name !== 'generate_image')
-
-      const res = await runGatewayStream({
-      target: params.target,
-      messages: workingMessages,
-      capability: 'agent.workspace',
-      surface: 'panel',
-      redactSensitive: params.redactSensitive,
-      reasoningEffort: params.reasoningEffort,
-      tools: activeTools,
-      signal: params.signal,
-      fetchFn: params.fetchFn,
-      usageDir: params.usageDir,
-      onDelta: (d) => {
-        roundText += d
-        params.onDelta(d)
-      },
-      onReasoningDelta: (r) => {
-        fullReasoning += r
-        params.onReasoningDelta?.(r)
-      },
-      onUsage: (u) => {
-        const nextUsage = totalUsage
-          ? {
-              promptTokens: (totalUsage.promptTokens ?? 0) + (u.promptTokens ?? 0),
-              completionTokens: (totalUsage.completionTokens ?? 0) + (u.completionTokens ?? 0),
-              totalTokens:
-                (totalUsage.totalTokens ?? (totalUsage.promptTokens ?? 0) + (totalUsage.completionTokens ?? 0)) +
-                (u.totalTokens ?? (u.promptTokens ?? 0) + (u.completionTokens ?? 0))
-            }
-          : u
-        totalUsage = nextUsage
-        params.onUsage?.(nextUsage)
-      },
-      onToolCalls: (calls) => {
-        roundToolCalls = calls
+    const activeTools = AI_WORKSPACE_TOOLS.filter((t) => {
+      if (toolScope === 'plugins-only' && t.name !== 'list_plugins' && t.name !== 'create_plugin') {
+        return false
       }
+      if (t.name === 'generate_image' && !params.generateImage) return false
+      if (t.name === 'list_plugins' && !params.workspace.listPlugins) return false
+      if (t.name === 'create_plugin' && !params.workspace.installHtmlPlugin) return false
+      return true
     })
+
+    const invokeStream = (tools: AiToolDefinition[] | undefined) =>
+      runGatewayStream({
+        target: params.target,
+        messages: workingMessages,
+        capability: 'agent.workspace',
+        surface: 'panel',
+        redactSensitive: params.redactSensitive,
+        reasoningEffort: params.reasoningEffort,
+        tools,
+        signal: params.signal,
+        fetchFn: params.fetchFn,
+        usageDir: params.usageDir,
+        onDelta: (d) => {
+          roundText += d
+          params.onDelta(d)
+        },
+        onReasoningDelta: (r) => {
+          fullReasoning += r
+          params.onReasoningDelta?.(r)
+        },
+        onUsage: (u) => {
+          const nextUsage = totalUsage
+            ? {
+                promptTokens: (totalUsage.promptTokens ?? 0) + (u.promptTokens ?? 0),
+                completionTokens: (totalUsage.completionTokens ?? 0) + (u.completionTokens ?? 0),
+                totalTokens:
+                  (totalUsage.totalTokens ?? (totalUsage.promptTokens ?? 0) + (totalUsage.completionTokens ?? 0)) +
+                  (u.totalTokens ?? (u.promptTokens ?? 0) + (u.completionTokens ?? 0))
+              }
+            : u
+          totalUsage = nextUsage
+          params.onUsage?.(nextUsage)
+        },
+        onToolCalls: (calls) => {
+          roundToolCalls = calls
+        }
+      })
+
+    try {
+      await invokeStream(activeTools.length > 0 ? activeTools : undefined)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      const isToolRejected =
+        round === 0 &&
+        !roundText &&
+        !fullReasoning &&
+        activeTools.length > 0 &&
+        /tool|function/i.test(msg) &&
+        /400|422|unsupported|not support|invalid|unknown/i.test(msg)
+      if (!isToolRejected) throw err
+      await invokeStream(undefined)
+    }
 
     finalText += roundText
 
@@ -684,6 +831,21 @@ export function executeAiActionPlan(
         note: typeof item.payload.note === 'string' ? item.payload.note : ''
       })
       undoTokens.push({ kind: 'create_reminder', id: created.id })
+    } else if (item.kind === 'create_plugin' && workspace.installHtmlPlugin) {
+      const categoryRaw = item.payload.category
+      const category =
+        categoryRaw === 'developer' || categoryRaw === 'data' || categoryRaw === 'text' || categoryRaw === 'format'
+          ? categoryRaw
+          : 'format'
+      const installed = workspace.installHtmlPlugin({
+        id: String(item.payload.id || ''),
+        name: String(item.payload.name || 'AI 插件'),
+        description: String(item.payload.description || ''),
+        htmlSource: String(item.payload.htmlSource || ''),
+        category,
+        icon: typeof item.payload.icon === 'string' ? item.payload.icon : 'sparkles'
+      })
+      undoTokens.push({ kind: 'create_plugin', id: installed.id })
     }
   }
   return { ...plan, status: 'executed', undoTokens }
@@ -706,6 +868,8 @@ export function undoAiActionPlan(
       workspace.setNoteTags(tok.id, tok.prevTags)
     } else if (tok.kind === 'create_reminder') {
       workspace.deleteReminder(tok.id)
+    } else if (tok.kind === 'create_plugin') {
+      workspace.uninstallPlugin?.(tok.id)
     }
   }
   return { ...plan, status: 'undone' }

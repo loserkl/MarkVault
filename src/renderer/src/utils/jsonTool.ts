@@ -1481,6 +1481,7 @@ export interface JsonWorkbenchTab {
   id: string
   title: string
   rawText: string
+  pinned?: boolean
   history: string[]
   treeSearch: string
   filterMatchesOnly: boolean
@@ -1495,6 +1496,7 @@ export interface PersistedJsonTabsPayload {
     id: string
     title: string
     rawText: string
+    pinned?: boolean
   }>
 }
 
@@ -1527,18 +1529,40 @@ export function createJsonTab(opts?: {
   id?: string
   title?: string
   rawText?: string
+  pinned?: boolean
   collapsedIds?: string[]
 }): JsonWorkbenchTab {
   return {
     id: opts?.id ?? createJsonTabId(),
     title: opts?.title?.trim() || 'JSON 1',
     rawText: opts?.rawText ?? '',
+    ...(opts?.pinned ? { pinned: true } : {}),
     history: [],
     treeSearch: '',
     filterMatchesOnly: false,
     collapsedIds: opts?.collapsedIds ?? [],
     selectedNodeId: '$'
   }
+}
+
+function sortJsonTabsWithPinnedFirst(tabs: readonly JsonWorkbenchTab[]): JsonWorkbenchTab[] {
+  return [...tabs.filter((t) => t.pinned), ...tabs.filter((t) => !t.pinned)]
+}
+
+export function togglePinJsonTab(
+  tabs: readonly JsonWorkbenchTab[],
+  targetId: string
+): JsonWorkbenchTab[] {
+  const updated = tabs.map((t) => {
+    if (t.id !== targetId) return t
+    if (t.pinned) {
+      const copy = { ...t }
+      delete copy.pinned
+      return copy
+    }
+    return { ...t, pinned: true }
+  })
+  return sortJsonTabsWithPinnedFirst(updated)
 }
 
 export function hydrateJsonTabs(
@@ -1563,14 +1587,15 @@ export function hydrateJsonTabs(
               ? item.title.trim().slice(0, 48)
               : nextJsonTabTitle(tabs)
           const rawText = typeof item.rawText === 'string' ? item.rawText : ''
-          tabs.push(createJsonTab({ id, title, rawText }))
+          tabs.push(createJsonTab({ id, title, rawText, pinned: Boolean(item.pinned) }))
         }
         if (tabs.length > 0) {
+          const ordered = sortJsonTabsWithPinnedFirst(tabs)
           const activeTabId =
-            typeof parsed.activeTabId === 'string' && tabs.some((t) => t.id === parsed.activeTabId)
+            typeof parsed.activeTabId === 'string' && ordered.some((t) => t.id === parsed.activeTabId)
               ? parsed.activeTabId
-              : tabs[0].id
-          return { tabs, activeTabId }
+              : ordered[0].id
+          return { tabs: ordered, activeTabId }
         }
       }
     } catch {
@@ -1595,7 +1620,7 @@ export function serializeJsonTabs(
     0,
     safeTabs.findIndex((t) => t.id === activeTabId)
   )
-  // Prioritize persisting the active tab's content first, then fill remaining tabs within byte budget
+  // Prioritize persisting active tab, then pinned tabs, then remaining unpinned tabs within byte budget
   const persistedTexts = new Map<string, string>()
   let remaining = maxTotalChars
   const activeTab = safeTabs[activeIdx]
@@ -1606,7 +1631,16 @@ export function serializeJsonTabs(
     persistedTexts.set(activeTab.id, '')
   }
   for (const tab of safeTabs) {
-    if (tab.id === activeTab.id) continue
+    if (tab.id === activeTab.id || !tab.pinned) continue
+    if (tab.rawText.length <= remaining) {
+      persistedTexts.set(tab.id, tab.rawText)
+      remaining -= tab.rawText.length
+    } else {
+      persistedTexts.set(tab.id, '')
+    }
+  }
+  for (const tab of safeTabs) {
+    if (tab.id === activeTab.id || tab.pinned) continue
     if (tab.rawText.length <= remaining) {
       persistedTexts.set(tab.id, tab.rawText)
       remaining -= tab.rawText.length
@@ -1620,7 +1654,8 @@ export function serializeJsonTabs(
     tabs: safeTabs.map((t) => ({
       id: t.id,
       title: t.title,
-      rawText: persistedTexts.get(t.id) ?? ''
+      rawText: persistedTexts.get(t.id) ?? '',
+      ...(t.pinned ? { pinned: true } : {})
     }))
   }
   return JSON.stringify(payload)
@@ -1633,6 +1668,7 @@ export function closeJsonTab(
 ): { tabs: JsonWorkbenchTab[]; activeTabId: string } {
   const idx = tabs.findIndex((t) => t.id === targetId)
   if (idx < 0) return { tabs: [...tabs], activeTabId }
+  if (tabs[idx].pinned) return { tabs: [...tabs], activeTabId }
   if (tabs.length <= 1) {
     const fresh = createJsonTab({ title: 'JSON 1' })
     return { tabs: [fresh], activeTabId: fresh.id }
@@ -1654,7 +1690,8 @@ export function closeOtherJsonTabs(
     const fresh = createJsonTab({ title: 'JSON 1' })
     return { tabs: [fresh], activeTabId: fresh.id }
   }
-  return { tabs: [target], activeTabId: target.id }
+  const nextTabs = tabs.filter((t) => t.id === keepId || Boolean(t.pinned))
+  return { tabs: nextTabs, activeTabId: target.id }
 }
 
 export function closeRightJsonTabs(
@@ -1664,10 +1701,10 @@ export function closeRightJsonTabs(
 ): { tabs: JsonWorkbenchTab[]; activeTabId: string } {
   const idx = tabs.findIndex((t) => t.id === pivotId)
   if (idx < 0) return { tabs: [...tabs], activeTabId }
-  const nextTabs = tabs.slice(0, idx + 1)
+  const nextTabs = tabs.filter((t, i) => i <= idx || Boolean(t.pinned))
   const nextActiveId = nextTabs.some((t) => t.id === activeTabId)
     ? activeTabId
-    : nextTabs[nextTabs.length - 1].id
+    : tabs[idx].id
   return { tabs: nextTabs, activeTabId: nextActiveId }
 }
 
@@ -1692,7 +1729,14 @@ export function duplicateJsonTab(
     rawText: src.rawText,
     collapsedIds: [...src.collapsedIds]
   })
-  const nextTabs = [...tabs.slice(0, idx + 1), clone, ...tabs.slice(idx + 1)]
+  // Keep pinned tabs grouped contiguously on the left
+  let insertAt = idx + 1
+  if (src.pinned) {
+    while (insertAt < tabs.length && tabs[insertAt].pinned) {
+      insertAt++
+    }
+  }
+  const nextTabs = [...tabs.slice(0, insertAt), clone, ...tabs.slice(insertAt)]
   return { tabs: nextTabs, activeTabId: clone.id, duplicated: clone }
 }
 
@@ -1718,9 +1762,9 @@ export function openTextInJsonTabs(
     return { tabs: [...tabs], activeTabId: matched.id, reused: true }
   }
 
-  // 2. Load into currently active tab if it is empty
+  // 2. Load into currently active tab if it is empty and not pinned
   const activeIdx = tabs.findIndex((t) => t.id === activeTabId)
-  if (activeIdx >= 0 && !tabs[activeIdx].rawText.trim()) {
+  if (activeIdx >= 0 && !tabs[activeIdx].rawText.trim() && !tabs[activeIdx].pinned) {
     const updated = tabs.map((t, idx) =>
       idx === activeIdx
         ? {
@@ -1737,15 +1781,22 @@ export function openTextInJsonTabs(
     return { tabs: updated, activeTabId: tabs[activeIdx].id, reused: false }
   }
 
-  // 3. Otherwise open a brand-new tab without overwriting user's existing JSON tabs
+  // 3. Otherwise open a brand-new tab without overwriting user's existing or pinned JSON tabs
+  let base: readonly JsonWorkbenchTab[] = tabs
+  if (tabs.length >= MAX_JSON_WORKBENCH_TABS) {
+    const evictIdx = tabs.findIndex((t) => !t.pinned)
+    if (evictIdx < 0) {
+      // Every tab is pinned: refuse to silently evict any pinned tab
+      return { tabs: [...tabs], activeTabId, reused: false }
+    }
+    base = [...tabs.slice(0, evictIdx), ...tabs.slice(evictIdx + 1)]
+  }
   const title = nextJsonTabTitle(tabs, opts?.titlePrefix ?? 'JSON')
   const created = createJsonTab({
     title,
     rawText: text,
     collapsedIds: opts?.collapsedIds ?? []
   })
-  const base =
-    tabs.length >= MAX_JSON_WORKBENCH_TABS ? tabs.slice(tabs.length - MAX_JSON_WORKBENCH_TABS + 1) : tabs
   return {
     tabs: [...base, created],
     activeTabId: created.id,

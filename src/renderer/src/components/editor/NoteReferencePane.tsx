@@ -220,7 +220,8 @@ export const NoteReferencePane: React.FC<NoteReferencePaneProps> = React.memo(
         </div>
 
         <div
-          className={`flex-1 min-h-0 flex flex-col overflow-hidden ${fontClass}`}
+          key={note.id}
+          className={`mv-fade-in flex-1 min-h-0 flex flex-col overflow-hidden ${fontClass}`}
           style={{
             ['--mv-font-size' as string]: `${fontSize}px`,
             ['--mv-doc-zoom' as string]: docZoomScale

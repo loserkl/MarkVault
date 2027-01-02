@@ -903,6 +903,7 @@ export const api = {
     maxOutputTokens?: number
     reasoningEffort?: AiReasoningEffort
     enableTools?: boolean
+    enablePluginTools?: boolean
   }): Promise<{ started: boolean; model?: string; profileId?: string }> =>
     ipcRenderer.invoke('ai:stream-chat', params),
   runAiStream: (params: {
@@ -920,6 +921,7 @@ export const api = {
     maxOutputTokens?: number
     reasoningEffort?: AiReasoningEffort
     enableTools?: boolean
+    enablePluginTools?: boolean
   }): Promise<{ started: boolean; model?: string; profileId?: string }> =>
     ipcRenderer.invoke('ai:run', params),
   runAiJob: <T = Record<string, unknown>>(params: {

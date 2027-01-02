@@ -24,6 +24,7 @@ import {
   Wrench
 } from 'lucide-react'
 import type {
+  AiActionPlan,
   AiChatMessage,
   AiConfig,
   AiConversationRecord,
@@ -31,6 +32,7 @@ import type {
   AiIndexStatus,
   AiModelTier,
   AiReasoningEffort,
+  AiToolTraceItem,
   AiUsageSummary,
   InstalledPluginRecord
 } from '@shared/types'
@@ -65,13 +67,15 @@ import {
   SearchField,
   SegmentedControl,
   Switch,
-  useConfirm
+  useConfirm,
+  useDelayedLoading
 } from '../../ui'
 import { PluginIcon } from '../PluginIcon'
 import { MainWindowMaximizeButton } from '../MainWindowMaximizeButton'
 import { useStickyChatScroll } from '../../hooks/useStickyChatScroll'
 import { AiScrollToBottomPill } from './AiScrollToBottomPill'
-import { AI_PROMPTS_ZH } from '@shared/ai/prompts'
+import { AI_PROMPTS_ZH, MARKVAULT_CHAT_SYSTEM_CONTEXT } from '@shared/ai/prompts'
+import { AiActionCard } from './AiActionCard'
 import { AiHubChatComposer, type AiHubPendingImage } from './AiHubChatComposer'
 import type { AiImageGenSubmitPayload } from './AiImageGenPopover'
 import { AiMarkdownRenderer } from './AiMarkdownRenderer'
@@ -80,6 +84,10 @@ import { AiTokenCalculatorTab } from './AiTokenCalculatorTab'
 export type AiHubTab = 'overview' | 'tokens' | 'conversations' | 'extensions'
 type ActiveHubTab = 'conversations' | 'tokens' | 'extensions'
 type ConvSourceFilter = 'all' | 'note' | 'plugin' | 'builder'
+type AiHubTurn = AiPluginTurn & {
+  toolTraces?: AiToolTraceItem[]
+  actionPlan?: AiActionPlan
+}
 
 function normalizeHubTab(tab?: AiHubTab): ActiveHubTab {
   if (tab === 'tokens' || tab === 'extensions') return tab
@@ -193,9 +201,10 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
   const [convFilter, setConvFilter] = useState<ConvSourceFilter>('all')
   const [convSearch, setConvSearch] = useState('')
   const [selectedConvKey, setSelectedConvKey] = useState<string | null>(null)
-  const [selectedTurns, setSelectedTurns] = useState<AiPluginTurn[]>([])
+  const [selectedTurns, setSelectedTurns] = useState<AiHubTurn[]>([])
   const [selectedNoteRecord, setSelectedNoteRecord] = useState<AiConversationRecord | null>(null)
   const [loadingConvDetail, setLoadingConvDetail] = useState(false)
+  const showConvLoading = useDelayedLoading(loadingConvDetail)
   const [localStorageVersion, setLocalStorageVersion] = useState(0)
   const [copiedConv, setCopiedConv] = useState(false)
   const headerRef = useRef<HTMLElement | null>(null)
@@ -214,7 +223,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
   const stopChatRef = useRef<((savePartial: boolean) => void) | null>(null)
   const selectionVersionRef = useRef(0)
   const [savingChat, setSavingChat] = useState(false)
-  const selectedTurnsRef = useRef<AiPluginTurn[]>([])
+  const selectedTurnsRef = useRef<AiHubTurn[]>([])
   selectedTurnsRef.current = selectedTurns
   const skipNextHydrateKeyRef = useRef<string | null>(null)
   const transcriptContentRef = useRef<HTMLDivElement | null>(null)
@@ -459,13 +468,13 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
     let alive = true
     setLoadingConvDetail(true)
     setSelectedNoteRecord(null)
-    setSelectedTurns([])
     void window.api
       ?.getAiConversation?.(conv.sourceId)
       .then((rec) => {
         if (!alive) return
         setSelectedNoteRecord(rec ?? null)
         if (!rec) {
+          setSelectedTurns([])
           setChatError('这条对话已不存在，请重新选择或新建对话')
           return
         }
@@ -484,7 +493,10 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
         )
       })
       .catch(() => {
-        if (alive) setChatError('读取对话失败，请重新打开')
+        if (alive) {
+          setSelectedTurns([])
+          setChatError('读取对话失败，请重新打开')
+        }
       })
       .finally(() => {
         if (alive) setLoadingConvDetail(false)
@@ -697,7 +709,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
         createdAt: now
       }
       const assistantTurnId = `a_${now + 1}_${Math.random().toString(36).slice(2, 6)}`
-      const assistantTurn: AiPluginTurn = {
+      const assistantTurn: AiHubTurn = {
         id: assistantTurnId,
         role: 'assistant',
         content: '',
@@ -711,7 +723,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
       snapToBottom()
 
       let handle: RunningAiStreamHandle | null = null
-      let reply = assistantTurn
+      let reply: AiHubTurn = assistantTurn
       let cancelled = false
       const persist = (turns: AiPluginTurn[]) =>
         persistConversationTurns(target, turns, text, resolvedModel, resolvedProfileId)
@@ -728,7 +740,11 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
       }
 
       // Build contextual system prompt + conversation history
+      const isGeneralOrNoteChat = !target || target.source === 'note'
       const systemParts: string[] = []
+      if (isGeneralOrNoteChat) {
+        systemParts.push(MARKVAULT_CHAT_SYSTEM_CONTEXT)
+      }
       if (target?.source === 'note' && target.noteId) {
         try {
           const note = await window.api?.getNote?.(target.noteId)
@@ -804,7 +820,17 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
         profileId: attachedImg ? undefined : resolvedProfileId,
         model: attachedImg ? undefined : resolvedModel,
         reasoningEffort,
+        enableTools: isGeneralOrNoteChat && !attachedImg,
+        enablePluginTools: isGeneralOrNoteChat && !attachedImg,
         handlers: {
+          onToolTrace: (trace) => {
+            reply = { ...reply, toolTraces: [...(reply.toolTraces ?? []), trace] }
+            setSelectedTurns([...historyWithPrompt, reply])
+          },
+          onActionPlan: (plan) => {
+            reply = { ...reply, actionPlan: plan }
+            setSelectedTurns([...historyWithPrompt, reply])
+          },
           onReasoning: (_delta, fullReasoning) => {
             if (thinkingStartMs === null) thinkingStartMs = Date.now()
             reply = { ...reply, reasoning: fullReasoning }
@@ -823,13 +849,15 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
             if (thinkingStartMs !== null && computedThinkingMs === undefined) {
               computedThinkingMs = Math.max(200, Date.now() - thinkingStartMs)
             }
-            const finalAssistant: AiPluginTurn = {
+            const finalAssistant: AiHubTurn = {
               ...assistantTurn,
               content: res.fullText,
               reasoning: res.fullReasoning,
               thinkingMs: computedThinkingMs,
               elapsedMs: res.elapsedMs,
-              usage: res.usage
+              usage: res.usage,
+              toolTraces: reply.toolTraces,
+              actionPlan: reply.actionPlan
             }
             const finalTurns = [...existingTurns, userTurn, finalAssistant]
             setSelectedTurns(finalTurns)
@@ -875,6 +903,52 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
       sessionProfileId
     ]
   )
+
+  const handleOpenHtmlAsOfflinePlugin = useCallback((html: string) => {
+    void window.api?.openPluginWindow?.('center', {
+      initialText: `__ai_builder_html__:${html}`
+    })
+  }, [])
+
+  const handleExecuteActionPlan = useCallback(
+    async (turnId: string, plan: AiActionPlan) => {
+      try {
+        const executed = await aiClient.executeActionPlan(plan)
+        setSelectedTurns((prev) => prev.map((m) => (m.id === turnId ? { ...m, actionPlan: executed } : m)))
+        if (executed.undoTokens?.some((tok) => tok.kind === 'create_plugin')) {
+          onToast?.('已安装本地插件，点击「立即打开」即可使用', 'success')
+        } else {
+          onToast?.('已执行确认操作', 'success')
+        }
+      } catch (err) {
+        onToast?.(err instanceof Error ? err.message : '执行失败', 'error')
+      }
+    },
+    [onToast]
+  )
+
+  const handleUndoActionPlan = useCallback(
+    async (turnId: string, plan: AiActionPlan) => {
+      try {
+        const undone = await aiClient.undoActionPlan(plan)
+        setSelectedTurns((prev) => prev.map((m) => (m.id === turnId ? { ...m, actionPlan: undone } : m)))
+        onToast?.('已撤销操作', 'info')
+      } catch (err) {
+        onToast?.(err instanceof Error ? err.message : '撤销失败', 'error')
+      }
+    },
+    [onToast]
+  )
+
+  const handleDismissActionPlan = useCallback((turnId: string) => {
+    setSelectedTurns((prev) =>
+      prev.map((m) =>
+        m.id === turnId && m.actionPlan
+          ? { ...m, actionPlan: { ...m.actionPlan, status: 'dismissed' } }
+          : m
+      )
+    )
+  }, [])
 
   const handleGenerateHubImage = useCallback(
     async (payload: AiImageGenSubmitPayload) => {
@@ -1159,7 +1233,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
         {tab === 'tokens' && (
           <div
             onScroll={handleTabScroll}
-            className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-canvas"
+            className="mv-fade-in flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-canvas"
           >
             <AiTokenCalculatorTab
               aiConfig={aiConfig}
@@ -1175,7 +1249,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
         )}
 
         {tab === 'conversations' && (
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden w-full">
+          <div className="mv-fade-in flex-1 min-h-0 flex flex-col overflow-hidden w-full">
             {/* Sleek Quick-Ask Command Bar */}
             <form
               onSubmit={(e) => {
@@ -1445,8 +1519,13 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
               <div
                 ref={transcriptScrollRef}
                 onScroll={handleScroll}
-                className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane px-6 py-6 select-text"
+                className="relative flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane px-6 py-6 select-text"
               >
+                {showConvLoading && (
+                  <div className="pointer-events-none sticky top-0 inset-x-0 h-[2px] -mt-6 mb-6 overflow-hidden z-10" aria-hidden="true">
+                    <div className="mv-progress-indeterminate h-full w-2/5 rounded-full bg-accent/80" />
+                  </div>
+                )}
                 <div ref={transcriptContentRef} className={!selectedConv && !selectedTurns.length && !chatError ? 'h-full' : undefined}>
                 {!selectedConv && selectedTurns.length === 0 && !chatError ? (
                   <div className="h-full flex items-center justify-center">
@@ -1457,9 +1536,17 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
                     />
                   </div>
                 ) : (
-                  <div className="max-w-3xl mx-auto space-y-6">
-                    {loadingConvDetail ? (
-                      <div className="py-10 text-center text-caption text-tertiary">正在加载对话…</div>
+                  <div
+                    className={`max-w-3xl mx-auto space-y-6 transition-opacity duration-150 ${
+                      loadingConvDetail && selectedTurns.length > 0 ? 'opacity-55' : ''
+                    }`}
+                  >
+                    {loadingConvDetail && selectedTurns.length === 0 ? (
+                      showConvLoading ? (
+                        <div className="py-10 text-center text-caption text-tertiary">正在加载对话…</div>
+                      ) : (
+                        <div className="py-10 min-h-[80px]" aria-busy="true" />
+                      )
                     ) : !chatError && selectedTurns.length === 0 ? (
                       <div className="py-10 text-center text-caption text-tertiary">
                         该对话暂无内容，可在下方输入消息继续
@@ -1506,7 +1593,17 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
                                   </span>
                                 )}
                             </div>
-                            <div className="pl-7">
+                            <div className="pl-7 space-y-2">
+                              {t.toolTraces && t.toolTraces.length > 0 && (
+                                <ul className="border-l border-hairline ml-1 pl-3 py-0.5 space-y-1 text-caption text-tertiary">
+                                  {t.toolTraces.map((tr) => (
+                                    <li key={tr.id} className="flex items-baseline gap-1.5 min-w-0">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-accent/70 shrink-0 translate-y-[-1px]" />
+                                      <span className="break-words">{tr.summary}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
                               {isLastAssistantStreaming && !t.content && !t.reasoning ? (
                                 <span className="text-caption text-tertiary">正在思考…</span>
                               ) : (
@@ -1515,7 +1612,18 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
                                   reasoning={t.reasoning}
                                   thinkingMs={t.thinkingMs}
                                   streaming={isLastAssistantStreaming}
+                                  onOpenHtmlAsOfflinePlugin={handleOpenHtmlAsOfflinePlugin}
                                   onCopySuccess={(msg) => onToast?.(msg, 'success')}
+                                />
+                              )}
+                              {t.actionPlan && t.actionPlan.status !== 'dismissed' && (
+                                <AiActionCard
+                                  plan={t.actionPlan}
+                                  onExecute={(plan) => handleExecuteActionPlan(t.id, plan)}
+                                  onUndo={(plan) => handleUndoActionPlan(t.id, plan)}
+                                  onDismiss={() => handleDismissActionPlan(t.id)}
+                                  onOpenPlugin={(id) => onOpenPlugin(id)}
+                                  onEditPlugin={(id) => onEditPlugin(id)}
                                 />
                               )}
                             </div>
@@ -1593,7 +1701,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
         {tab === 'extensions' && (
           <div
             onScroll={handleTabScroll}
-            className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-canvas"
+            className="mv-fade-in flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-canvas"
           >
             <div className="w-full px-6 py-5 space-y-4">
               {/* Installed Tools Card */}

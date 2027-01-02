@@ -1653,16 +1653,16 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       />
 
       {!selected ? (
-        <div className="flex-1 flex items-center justify-center text-caption text-tertiary">
+        <div key="empty" className="mv-fade-in flex-1 flex items-center justify-center text-caption text-tertiary">
           选择左侧条目即可编辑、格式化或保存
         </div>
       ) : selected.kind === 'file' ? (
-        <div className="mv-thin-scroll space-y-1 overflow-y-auto p-2">
+        <div key={selected.id} className="mv-fade-in mv-thin-scroll space-y-1 overflow-y-auto p-2">
           {selected.filePaths?.map(p => <Button key={p} variant="plain" className="w-full justify-start" title={p}
             icon={<Files size={14} />} onClick={() => void window.api.showItemInFolder(p)}><span className="truncate">{p}</span></Button>)}
         </div>
       ) : selected.kind === 'image' ? (
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        <div key={selected.id} className="mv-fade-in flex-1 min-h-0 flex flex-col overflow-hidden">
           <div className="shrink-0 px-3 py-1.5 border-b border-separator/60 bg-list/30 flex items-center gap-1.5">
             <Button
               size="xs"
@@ -1718,7 +1718,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
           </div>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        <div key={selected.id} className="mv-fade-in flex-1 min-h-0 flex flex-col overflow-hidden">
           <div className="shrink-0 px-3 py-1.5 border-b border-separator/60 bg-list/30 flex items-center gap-1 flex-wrap">
             <Button size="xs" variant="plain" onClick={() => applyTransform((t) => t.trim(), '去除空白')}>
               去首尾空白

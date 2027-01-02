@@ -1947,7 +1947,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }}
             className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 pt-4 md:px-6"
           >
-            <div key={tab} className={`w-full space-y-5 ${tab === 'sync' || tab === 'ai' ? 'pb-0' : 'pb-6'}`}>
+            <div key={tab} className="mv-fade-in">
+            <div className={`w-full space-y-5 ${tab === 'sync' || tab === 'ai' ? 'pb-0' : 'pb-6'}`}>
               {tabLoadErrors[tab] && (
                 <div
                   role="alert"
@@ -2203,6 +2204,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           checked={notifPrefs.floatingPopup}
                           onChange={(v) => void patchNotifPrefs({ floatingPopup: v })}
                         />
+                        <SatinCollapse open={notifPrefs.floatingPopup}>
+                          {(() => {
+                            const presetSec = notifPrefs.floatingAutoCloseSeconds ?? 5
+                            const baseOptions = [
+                              { value: '5', label: '5 秒' },
+                              { value: '10', label: '10 秒' },
+                              { value: '20', label: '20 秒' },
+                              { value: '60', label: '60 秒' },
+                              { value: '0', label: '手动' }
+                            ]
+                            const valStr = String(presetSec)
+                            const options = baseOptions.some((o) => o.value === valStr)
+                              ? baseOptions
+                              : [{ value: valStr, label: `${presetSec} 秒` }, ...baseOptions]
+                            return (
+                              <SettingsRow
+                                label="悬浮提醒自动关闭"
+                                description="鼠标悬停或展开菜单时自动暂停倒计时"
+                                control={
+                                  <SegmentedControl<string>
+                                    size="sm"
+                                    label="悬浮提醒自动关闭时长"
+                                    value={valStr}
+                                    onChange={(v) =>
+                                      void patchNotifPrefs({ floatingAutoCloseSeconds: Number(v) })
+                                    }
+                                    options={options}
+                                  />
+                                }
+                              />
+                            )
+                          })()}
+                        </SatinCollapse>
                         <SwitchSettingsRow
                           label="提示音"
                           description="同一次提醒只播放一次"
@@ -4506,6 +4540,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
             )}
+            </div>
             </div>
           </div>
         </div>

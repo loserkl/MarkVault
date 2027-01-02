@@ -16,7 +16,7 @@ import {
   NotebookPen,
   Timer
 } from 'lucide-react'
-import { Button, CloseButton, EmptyState, Icon, IconButton, LaunchLoadingOverlay } from '../../ui'
+import { Button, CloseButton, EmptyState, Icon, IconButton, LaunchLoadingOverlay, useDelayedLoading } from '../../ui'
 import { usePref } from '../../utils/prefs'
 import { useHotkeys } from '../../hooks/useHotkeys'
 import type { ReminderDraftSavePayload } from '../ReminderEditorSheet'
@@ -244,6 +244,7 @@ export function WidgetShell() {
     { value: 'memo', label: '闪念', icon: NotebookPen },
     { value: 'focus', label: '专注', icon: Timer }
   ]
+  const showColdLoading = useDelayedLoading(loading && tab !== 'focus')
   return (
     <div
       className={`mv-widget-shell select-none h-full w-full overflow-hidden ${
@@ -359,7 +360,7 @@ export function WidgetShell() {
                   ))}
                 </div>
               </div>
-              <div id="widget-tab-panel" role="tabpanel" aria-labelledby={`widget-tab-${tab}`} className="flex min-h-0 flex-1 flex-col">
+              <div key={tab} id="widget-tab-panel" role="tabpanel" aria-labelledby={`widget-tab-${tab}`} className="mv-fade-in flex min-h-0 flex-1 flex-col">
               {failed && (
                 <div className="mx-3 mt-2 shrink-0 rounded-md bg-danger-soft px-2.5 py-1 text-danger flex items-center justify-between gap-2 text-footnote" role="alert">
                   读取笔记仓库失败
@@ -367,7 +368,11 @@ export function WidgetShell() {
                 </div>
               )}
               {loading && tab !== 'focus' ? (
-                <LaunchLoadingOverlay compact title="桌面小工具" subtitle="正在同步待办与闪念…" />
+                showColdLoading ? (
+                  <LaunchLoadingOverlay compact title="桌面小工具" subtitle="正在同步待办与闪念…" />
+                ) : (
+                  <div className="flex-1 min-h-0" aria-busy="true" />
+                )
               ) : !hasVault && tab !== 'focus' ? (
                 <EmptyState
                   icon={<Icon as={Bell} size="lg" />}

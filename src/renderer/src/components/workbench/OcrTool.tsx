@@ -926,7 +926,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
         badge={
           text ? (
             <span className="text-caption text-tertiary font-normal tabular-nums">
-              {text.length} 字{elapsedMs ? ` · ${elapsedMs} ms` : ''}
+              {text.length} 字
             </span>
           ) : null
         }
@@ -1008,6 +1008,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
         )}
       </div>
 
+      <div key={mode} className="mv-fade-in flex-1 min-h-0 flex flex-col overflow-hidden">
       {mode === 'paragraphs' ? (
         paragraphs.length > 0 ? (
           <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll bg-window p-3 space-y-2">
@@ -1089,6 +1090,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
           placeholder={busy ? '识别中…' : undefined}
         />
       )}
+      </div>
     </div>
   )
 

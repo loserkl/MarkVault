@@ -84,6 +84,8 @@ interface AiMessageItemProps {
   onExecuteActionPlan: (msgId: string, plan: AiActionPlan) => Promise<void>
   onUndoActionPlan: (msgId: string, plan: AiActionPlan) => Promise<void>
   onDismissActionPlan: (msgId: string) => void
+  onOpenPlugin?: (pluginId: string) => void
+  onEditPlugin?: (pluginId: string) => void
   onRunFollowUp: (prompt: string, label: string) => void
   onAddTagAvailable: boolean
   hasReplaceSelection: boolean
@@ -148,6 +150,8 @@ export const AiMessageItem: React.FC<AiMessageItemProps> = React.memo(
     onExecuteActionPlan,
     onUndoActionPlan,
     onDismissActionPlan,
+    onOpenPlugin,
+    onEditPlugin,
     onRunFollowUp,
     onAddTagAvailable,
     hasReplaceSelection,
@@ -472,6 +476,8 @@ export const AiMessageItem: React.FC<AiMessageItemProps> = React.memo(
                   onExecute={(plan) => onExecuteActionPlan(msg.id, plan)}
                   onUndo={(plan) => onUndoActionPlan(msg.id, plan)}
                   onDismiss={() => onDismissActionPlan(msg.id)}
+                  onOpenPlugin={onOpenPlugin}
+                  onEditPlugin={onEditPlugin}
                 />
               )}
             </>

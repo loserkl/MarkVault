@@ -63,7 +63,9 @@ export const FloatingAlertBanner: React.FC = () => {
 
   useEffect(() => {
     if (!current || hovered || moreOpen) return
-    const ms = current.kind === 'test' || current.kind === 'system' ? 7500 : 22000
+    const autoCloseSeconds = current.autoCloseSeconds ?? 5
+    if (autoCloseSeconds <= 0) return
+    const ms = autoCloseSeconds * 1000
     const t = setTimeout(() => {
       void window.api.dismissAlert(current.id)
     }, ms)

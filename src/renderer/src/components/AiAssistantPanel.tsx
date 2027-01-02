@@ -39,7 +39,7 @@ import type {
   NoteSummary
 } from '@shared/types'
 import { getPluginHandoffCapability } from '@shared/ai/capabilities'
-import { AI_PROMPTS_ZH } from '@shared/ai/prompts'
+import { AI_PROMPTS_ZH, MARKVAULT_CHAT_SYSTEM_CONTEXT } from '@shared/ai/prompts'
 import { getAiProviderPreset, inferModelMeta } from '@shared/aiPresets'
 import { computeMaterialCharBudget } from '@shared/ai/tokens'
 import type { PluginToAiHandoffPayload } from '@shared/workbenchTypes'
@@ -1816,6 +1816,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           : trimmed
 
       let assembledPayload: AiChatMessage[] = assembleAiRequestMessages({
+        systemPrompt: !effectiveSelection ? MARKVAULT_CHAT_SYSTEM_CONTEXT : undefined,
         material: combinedText
           ? {
             sourceLabel: combinedSourceLabel,
@@ -1955,6 +1956,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           requestId: reqId,
           messages: assembledPayload,
           ...route.request,
+          enablePluginTools: !effectiveImageDataUrl && !effectiveSelection,
           reasoningEffort,
           surface: 'panel'
         })
@@ -2722,6 +2724,16 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     })
   }, [])
 
+  const handleOpenPluginFromCard = useCallback((pluginId: string) => {
+    void window.api?.openPluginWindow?.(pluginId)
+  }, [])
+
+  const handleEditPluginFromCard = useCallback((pluginId: string) => {
+    void window.api?.openPluginWindow?.('center', {
+      initialText: `__ai_builder_edit__:${pluginId}`
+    })
+  }, [])
+
   const handleExecuteActionPlan = useCallback(
     async (msgId: string, plan: AiActionPlan) => {
       try {
@@ -3302,6 +3314,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   onExecuteActionPlan={handleExecuteActionPlan}
                   onUndoActionPlan={handleUndoActionPlan}
                   onDismissActionPlan={handleDismissActionPlan}
+                  onOpenPlugin={handleOpenPluginFromCard}
+                  onEditPlugin={handleEditPluginFromCard}
                   onRunFollowUp={handleRunFollowUpMsg}
                   onAddTagAvailable={Boolean(onAddTag)}
                   hasReplaceSelection={Boolean(onReplaceSelection)}

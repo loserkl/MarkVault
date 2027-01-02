@@ -4,7 +4,7 @@ import { History, RotateCcw, Save, Clock, FileText, CheckCircle2 } from 'lucide-
 import type { NoteVersion } from '@shared/types'
 import { computeVersionDiff } from '@shared/versionDiff'
 import { formatDateTime } from '../utils/format'
-import { Button, EmptyState, SegmentedControl, Sheet, useConfirm } from '../ui'
+import { Button, EmptyState, SegmentedControl, Sheet, useConfirm, useDelayedLoading } from '../ui'
 import { SplitPane } from './workbench/SplitPane'
 
 interface VersionHistoryModalProps {
@@ -40,6 +40,8 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
   const [diffRenderLimit, setDiffRenderLimit] = useState(DIFF_PAGE_SIZE)
   const [viewMode, setViewMode] = useState<'diff' | 'snapshot'>('diff')
   const [loading, setLoading] = useState(() => Boolean(open && noteId))
+  const showListLoading = useDelayedLoading(loading)
+  const showVersionLoading = useDelayedLoading(loadingVersion)
   const [restoring, setRestoring] = useState(false)
   const [snapshotting, setSnapshotting] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
@@ -105,19 +107,17 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
       const seq = ++versionDetailSeq.current
       setLoadingVersion(true)
       setVersionLoadFailed(false)
-      setSelectedFull(null)
       void window.api
         .getNoteVersion(meta.id)
         .then((detail) => {
           if (versionDetailSeq.current === seq) {
-            setSelectedFull(detail)
+            if (detail) setSelectedFull(detail)
             setVersionLoadFailed(!detail)
             setLoadingVersion(false)
           }
         })
         .catch(() => {
           if (versionDetailSeq.current === seq) {
-            setSelectedFull(null)
             setVersionLoadFailed(true)
             setLoadingVersion(false)
           }
@@ -139,7 +139,11 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
   const selectedContentMd =
     selectedFull && selectedFull.id === selectedMeta?.id
       ? selectedFull.contentMd
-      : selectedMeta?.contentMd
+      : selectedMeta?.contentMd !== undefined
+        ? selectedMeta.contentMd
+        : selectedFull?.contentMd
+  const isVersionContentStale =
+    Boolean(selectedMeta && selectedMeta.contentMd === undefined && selectedFull?.id !== selectedMeta.id)
   const canDiff = currentContentMd !== undefined
   const activeMode: 'diff' | 'snapshot' = canDiff ? viewMode : 'snapshot'
   const deferredSelectedMd = useDeferredValue(selectedContentMd)
@@ -229,7 +233,11 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
         first={
           <div data-guide-target="history-list" className="flex-1 min-h-0 bg-sidebar overflow-y-auto mv-thin-scroll p-2 space-y-1">
             {loading ? (
-              <div className="p-6 text-center text-footnote text-secondary">加载中…</div>
+              showListLoading ? (
+                <div className="p-6 text-center text-footnote text-secondary">加载中…</div>
+              ) : (
+                <div className="p-6 min-h-[80px]" aria-busy="true" />
+              )
             ) : loadFailed ? (
               <div className="space-y-2 p-4 text-center text-footnote text-secondary">
                 <p role="status">历史版本加载失败</p>
@@ -349,7 +357,12 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                 </div>
               )}
 
-              <div className="flex-1 overflow-y-auto mv-thin-scroll">
+              <div className="relative flex-1 overflow-y-auto mv-thin-scroll">
+                {showVersionLoading && (
+                  <div className="pointer-events-none absolute inset-x-0 top-0 h-[2px] overflow-hidden z-10" aria-hidden="true">
+                    <div className="mv-progress-indeterminate h-full w-2/5 rounded-full bg-accent/80" />
+                  </div>
+                )}
                 {versionLoadFailed ? (
                   <div className="p-8 text-center space-y-2">
                     <div className="text-footnote text-danger">读取该版本正文失败</div>
@@ -357,15 +370,24 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                       重新加载
                     </Button>
                   </div>
-                ) : loadingVersion || selectedContentMd === undefined ? (
-                  <div className="p-8 text-center text-footnote text-secondary">正在加载版本内容…</div>
+                ) : selectedContentMd === undefined ? (
+                  showVersionLoading ? (
+                    <div className="p-8 text-center text-footnote text-secondary">正在加载版本内容…</div>
+                  ) : (
+                    <div className="p-8 min-h-[120px]" aria-busy="true" />
+                  )
                 ) : activeMode === 'diff' && !diffResult ? (
                   <div className="p-8 text-center text-footnote text-secondary">正在计算版本对比…</div>
                 ) : activeMode === 'diff' && diffResult ? (
                   diffResult.rows.length === 0 ? (
                     <div className="p-8 text-center text-footnote text-tertiary">（空白内容）</div>
                   ) : (
-                    <div className="py-2 font-mono text-body leading-[1.68] select-text">
+                    <div
+                      key="diff"
+                      className={`mv-fade-in py-2 font-mono text-body leading-[1.68] select-text transition-opacity duration-150 ${
+                        isVersionContentStale ? 'opacity-55' : ''
+                      }`}
+                    >
                       {diffResult.rows.slice(0, diffRenderLimit).map((row, idx) => {
                         const rowCls =
                           row.kind === 'added'
@@ -414,7 +436,12 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                     </div>
                   )
                 ) : (
-                  <div className="p-5">
+                  <div
+                    key="snapshot"
+                    className={`mv-fade-in p-5 transition-opacity duration-150 ${
+                      isVersionContentStale ? 'opacity-55' : ''
+                    }`}
+                  >
                     <pre className="text-footnote font-mono leading-relaxed text-primary whitespace-pre-wrap break-words select-text">
                       {snapshotLines.length > 0
                         ? snapshotLines.slice(0, diffRenderLimit).join('\n')

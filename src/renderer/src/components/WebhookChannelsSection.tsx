@@ -14,7 +14,7 @@ import {
   type WebhookChannel,
   type WebhookProvider
 } from '@shared/webhook'
-import { Button, IconButton, SegmentedControl, Switch, TextField, useConfirm } from '../ui'
+import { Button, IconButton, SegmentedControl, Switch, TextField, useConfirm, useDelayedLoading } from '../ui'
 
 interface WebhookChannelsSectionProps {
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
@@ -55,10 +55,13 @@ function formatIpcError(err: unknown): string {
     .trim()
 }
 
+let cachedWebhookChannels: WebhookChannel[] | null = null
+
 export const WebhookChannelsSection: React.FC<WebhookChannelsSectionProps> = ({ onToast }) => {
   const confirm = useConfirm()
-  const [channels, setChannels] = useState<WebhookChannel[]>([])
-  const [loading, setLoading] = useState(true)
+  const [channels, setChannels] = useState<WebhookChannel[]>(() => cachedWebhookChannels ?? [])
+  const [loading, setLoading] = useState(() => cachedWebhookChannels === null)
+  const showLoading = useDelayedLoading(loading && channels.length === 0)
   const [draft, setDraft] = useState<DraftState | null>(null)
   const [saving, setSaving] = useState(false)
   const [testingId, setTestingId] = useState<string | null>(null)
@@ -69,15 +72,17 @@ export const WebhookChannelsSection: React.FC<WebhookChannelsSectionProps> = ({ 
     window.api
       .listWebhookChannels()
       .then((list) => {
+        cachedWebhookChannels = list
         if (active) setChannels(list)
       })
       .catch(() => {
-        if (active) setChannels([])
+        if (active && cachedWebhookChannels === null) setChannels([])
       })
       .finally(() => {
         if (active) setLoading(false)
       })
     const unsub = window.api.onWebhookChannelsChanged((next) => {
+      cachedWebhookChannels = next
       if (active) setChannels(next)
     })
     return () => {
@@ -220,7 +225,11 @@ export const WebhookChannelsSection: React.FC<WebhookChannelsSectionProps> = ({ 
         </div>
 
         {loading ? (
-          <div className="px-4 py-4 text-footnote text-tertiary">正在加载群机器人配置…</div>
+          showLoading ? (
+            <div className="px-4 py-4 text-footnote text-tertiary">正在加载群机器人配置…</div>
+          ) : (
+            <div className="px-4 py-4 min-h-[48px]" aria-busy="true" />
+          )
         ) : channels.length === 0 && !draft ? (
           <div className="px-4 py-4 text-footnote text-tertiary">
             尚未配置群机器人，可添加飞书、钉钉或企业微信自定义机器人。

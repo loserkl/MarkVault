@@ -553,6 +553,8 @@ export interface NotificationPreferences {
   systemNotification: boolean
   floatingPopup: boolean
   soundEnabled: boolean
+  /** Floating alert auto-close duration in seconds (default 5; 0 = manual close only). */
+  floatingAutoCloseSeconds?: number
   defaultIntervalMinutes?: number
   defaultIntervalDays?: IntervalDaysRule
   defaultIntervalWindowStart?: number | null
@@ -574,6 +576,8 @@ export interface FloatingAlertPayload {
   vaultPath?: string | null
   defaultSnoozeMinutes?: number
   nextRemindAt?: number | null
+  /** Auto-close duration in seconds (0 = manual close only). */
+  autoCloseSeconds?: number
 }
 
 export type FocusTimerKind = 'focus' | 'break'
@@ -924,6 +928,7 @@ export type AiPendingActionKind =
   | 'update_note'
   | 'add_tags'
   | 'create_reminder'
+  | 'create_plugin'
 
 export interface AiPendingActionItem {
   id: string

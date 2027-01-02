@@ -44,6 +44,7 @@ import {
   MenuSeparator,
   PluginSheet,
   PortalMenu,
+  SatinCollapse,
   SearchField,
   SegmentedControl,
   Select,
@@ -1297,7 +1298,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
         </div>
         {/* Tab 1: Installed Plugins */}
         {tab === 'installed' && (
-          <>
+          <div className="mv-fade-in flex-1 min-h-0 flex flex-col overflow-hidden">
             <div className="shrink-0 px-5 py-2.5 border-b border-separator/70 bg-window flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-1 flex-wrap">
                 {installedFilterChips.map((f) => (
@@ -1354,7 +1355,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               </div>
             </div>
 
-            {batchMode && (
+            <SatinCollapse open={batchMode}>
               <div className="shrink-0 px-5 py-2 border-b border-separator/70 bg-window">
                 <PluginBatchActionBar
                   selectedPlugins={selectedPluginRecords}
@@ -1374,7 +1375,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   onExit={exitBatchMode}
                 />
               </div>
-            )}
+            </SatinCollapse>
 
             <div
               onScroll={(e) => updateToolbarScrolled(e.currentTarget.scrollTop)}
@@ -1699,7 +1700,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 </div>
               )}
             </div>
-          </>
+          </div>
         )}
         {menu}
         <PluginCategoryManagerDialog
@@ -1716,7 +1717,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
         {tab === 'catalog' && (
           <div
             onScroll={(e) => updateToolbarScrolled(e.currentTarget.scrollTop)}
-            className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 sm:p-5 space-y-4"
+            className="mv-fade-in mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 sm:p-5 space-y-4"
           >
             {/* Primary Hero Search Row (default auto-focused cursor) */}
             <div className="flex items-center gap-2.5 flex-wrap">
@@ -2094,7 +2095,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
 
         {/* Tab 3: AI Offline Plugin Builder + Manual Creation Modes */}
         {tab === 'create' && (
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <div className="mv-fade-in flex-1 min-h-0 flex flex-col overflow-hidden">
             {createMode !== 'ai-builder' && (
               <div className="shrink-0 px-5 py-2 border-b border-separator/60 bg-list/40 dark:bg-sidebar/30 flex flex-wrap items-center justify-between gap-2">
                 <div data-guide-target="plugin-create-types" className="flex flex-wrap items-center gap-1.5">

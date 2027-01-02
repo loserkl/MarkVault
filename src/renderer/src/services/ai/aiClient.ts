@@ -119,6 +119,7 @@ export interface RunAiStreamOptions {
   maxOutputTokens?: number
   reasoningEffort?: AiReasoningEffort
   enableTools?: boolean
+  enablePluginTools?: boolean
   handlers?: AiStreamHandlers
 }
 
@@ -197,7 +198,8 @@ export function runAiStream(options: RunAiStreamOptions): RunningAiStreamHandle 
       temperature: options.temperature,
       maxOutputTokens: options.maxOutputTokens,
       reasoningEffort: options.reasoningEffort,
-      enableTools: options.enableTools
+      enableTools: options.enableTools,
+      enablePluginTools: options.enablePluginTools
     }).catch(failStart)
   }
 

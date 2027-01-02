@@ -37,7 +37,8 @@ export function useWidget() {
   const [prefs, setPrefs] = useState<NotificationPreferences>({
     systemNotification: true,
     floatingPopup: true,
-    soundEnabled: true
+    soundEnabled: true,
+    floatingAutoCloseSeconds: 5
   })
   const [data, setData] = useState<WidgetData>({
     vaultPath: null,

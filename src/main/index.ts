@@ -3643,7 +3643,11 @@ function deliverNotification(alert: FloatingAlertPayload, onOsClick?: () => void
 
   // Channel 2: MarkVault Non-Focus-Stealing Floating Alert Card (works even if macOS DND or unsigned app hides OS banners)
   if (prefs.floatingPopup) {
-    floatingAlertQueue = [alert, ...floatingAlertQueue.filter((a) => a.id !== alert.id)].slice(0, 6)
+    const enrichedAlert: FloatingAlertPayload = {
+      ...alert,
+      autoCloseSeconds: alert.autoCloseSeconds ?? prefs.floatingAutoCloseSeconds ?? 5
+    }
+    floatingAlertQueue = [enrichedAlert, ...floatingAlertQueue.filter((a) => a.id !== enrichedAlert.id)].slice(0, 6)
     openOrUpdateFloatingAlertWindow()
   }
 }
@@ -11039,6 +11043,57 @@ function registerIpcHandlers(): void {
             sendToAllWindows('reminders:changed')
           }
           return ok
+        },
+        listPlugins: () =>
+          pluginStore.listPlugins().map((rec) => ({
+            id: rec.manifest.id,
+            name: rec.manifest.name,
+            description: rec.manifest.description,
+            kind: rec.manifest.kind,
+            enabled: rec.enabled,
+            aiGenerated: Boolean(rec.manifest.aiAppGenerated)
+          })),
+        installHtmlPlugin: ({ id, name, description, htmlSource, category, icon }) => {
+          const ALLOWED_PLUGIN_ICONS = new Set([
+            'braces', 'database', 'code', 'wand', 'hash', 'clock', 'table', 'terminal',
+            'file-text', 'sparkles', 'camera', 'folder-search', 'wifi', 'ruler', 'inbox',
+            'layout-grid', 'coffee', 'sticky-note', 'wallet', 'hourglass', 'package', 'quote',
+            'image-plus', 'hard-drive'
+          ])
+          const safeCategory =
+            category === 'developer' || category === 'data' || category === 'text' || category === 'format'
+              ? category
+              : 'format'
+          const safeIcon = (icon && ALLOWED_PLUGIN_ICONS.has(icon) ? icon : 'sparkles') as PluginManifest['icon']
+          const wasEnabled = pluginStore.isPluginEnabled(id)
+          const installed = pluginStore.installAiHtmlApp(
+            {
+              id,
+              name,
+              shortName: name.slice(0, 8),
+              version: '1.0.0',
+              description: description || 'AI 对话生成的本地离线插件',
+              category: safeCategory,
+              icon: safeIcon,
+              author: 'AI 生成'
+            },
+            htmlSource
+          )
+          const installedId = installed.installed.manifest.id
+          syncPluginRuntime(installedId, wasEnabled)
+          publishPluginCatalogChange()
+          standalonePluginWindows.get(installedId)?.webToolView?.reload()
+          return { id: installedId, name: installed.installed.manifest.name }
+        },
+        uninstallPlugin: (pluginId) => {
+          if (!pluginId || pluginId.startsWith('builtin.')) return false
+          try {
+            pluginStore.uninstallPlugin(pluginId)
+            publishPluginCatalogChange()
+            return true
+          } catch {
+            return false
+          }
         }
       }
     }

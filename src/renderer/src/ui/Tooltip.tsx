@@ -28,6 +28,40 @@ interface TooltipCoords {
 // Keep at most one custom Tooltip visible at a time so focus + hover tooltips never overlap.
 let activeTooltipDismiss: (() => void) | null = null
 
+// Distinguish deliberate keyboard navigation from initial window open / OS reactivation focus.
+let lastInputWasKeyboard = false
+if (typeof window !== 'undefined') {
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      lastInputWasKeyboard =
+        e.key === 'Tab' || e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End'
+    },
+    { capture: true, passive: true }
+  )
+  window.addEventListener(
+    'pointerdown',
+    () => {
+      lastInputWasKeyboard = false
+    },
+    { capture: true, passive: true }
+  )
+  window.addEventListener(
+    'mousedown',
+    () => {
+      lastInputWasKeyboard = false
+    },
+    { capture: true, passive: true }
+  )
+  window.addEventListener(
+    'blur',
+    () => {
+      lastInputWasKeyboard = false
+    },
+    { passive: true }
+  )
+}
+
 export function dismissActiveTooltip(): void {
   if (activeTooltipDismiss) {
     const dismiss = activeTooltipDismiss
@@ -223,7 +257,11 @@ export const Tooltip: React.FC<TooltipProps> = ({
   const childProps = children.props as React.HTMLAttributes<HTMLElement>
   const child = React.cloneElement(children as React.ReactElement<Record<string, unknown>>, {
     onFocus: (e: React.FocusEvent<HTMLElement>) => {
-      if (e.currentTarget.matches(':focus-visible')) {
+      if (
+        lastInputWasKeyboard &&
+        e.currentTarget.matches(':focus-visible') &&
+        !e.currentTarget.closest('[data-suppress-auto-focus-ring="true"]')
+      ) {
         show(e.currentTarget)
       }
       childProps.onFocus?.(e)

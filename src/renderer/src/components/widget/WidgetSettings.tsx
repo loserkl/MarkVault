@@ -101,6 +101,31 @@ export function WidgetSettings({
               />
             </label>
           ))}
+          {prefs.floatingPopup && (() => {
+            const presetSec = prefs.floatingAutoCloseSeconds ?? 5
+            const baseOptions = [
+              { value: '5', label: '5秒' },
+              { value: '10', label: '10秒' },
+              { value: '20', label: '20秒' },
+              { value: '0', label: '手动' }
+            ]
+            const valStr = String(presetSec)
+            const options = baseOptions.some((o) => o.value === valStr)
+              ? baseOptions
+              : [{ value: valStr, label: `${presetSec}秒` }, ...baseOptions]
+            return (
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <div className="text-caption text-secondary shrink-0">自动关闭</div>
+                <SegmentedControl<string>
+                  size="sm"
+                  label="悬浮提醒自动关闭时长"
+                  value={valStr}
+                  onChange={(v) => void updatePrefs({ floatingAutoCloseSeconds: Number(v) })}
+                  options={options}
+                />
+              </div>
+            )
+          })()}
           {bothVisualOff && (
             <p className="rounded-md bg-subtle px-2.5 py-1.5 text-caption text-secondary">
               系统通知与桌面悬浮提醒均已关闭，到期事项仍可在待办列表查看。

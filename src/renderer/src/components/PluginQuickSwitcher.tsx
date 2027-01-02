@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Puzzle, Search, Settings2 } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
 import { shortcut } from '../data/shortcuts'
-import { Button, MenuItem, MenuSection, MenuSeparator, PortalMenu, Tooltip } from '../ui'
+import { Button, MenuItem, MenuSection, MenuSeparator, PortalMenu, Tooltip, dismissActiveTooltip } from '../ui'
 import { PluginIcon } from './PluginIcon'
 
 interface PluginQuickSwitcherProps {
@@ -101,7 +101,10 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
                 type="button"
                 aria-label={label}
                 aria-pressed={isActive}
-                onClick={() => {
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  dismissActiveTooltip()
+                  e.currentTarget.blur()
                   if (!isActive) onSwitchPlugin?.(rec.manifest.id)
                 }}
                 className={`mv-plugin-switcher-pill px-2 text-caption rounded-md font-medium ${
@@ -125,7 +128,10 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
               type="button"
               aria-label="插件中心"
               aria-pressed={activeId === 'plugin-center'}
-              onClick={() => {
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                dismissActiveTooltip()
+                e.currentTarget.blur()
                 if (activeId !== 'plugin-center') onOpenPluginCenter()
               }}
               className={`mv-plugin-switcher-pill px-2 text-caption rounded-md font-medium ${
@@ -147,7 +153,11 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
               size="xs"
               ref={moreBtnRef}
               type="button"
-              onClick={() => setMenuScope((prev) => (prev === 'overflow' ? null : 'overflow'))}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                dismissActiveTooltip()
+                setMenuScope((prev) => (prev === 'overflow' ? null : 'overflow'))
+              }}
               aria-expanded={menuScope === 'overflow'}
               aria-label="更多插件"
               className={`mv-plugin-switcher-pill px-1.5 gap-0.5 text-caption rounded-md font-medium ${
@@ -170,7 +180,11 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
             size="xs"
             ref={collapsedBtnRef}
             type="button"
-            onClick={() => setMenuScope((prev) => (prev === 'all' ? null : 'all'))}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              dismissActiveTooltip()
+              setMenuScope((prev) => (prev === 'all' ? null : 'all'))
+            }}
             aria-expanded={menuScope === 'all'}
             aria-label="切换插件"
             className={`mv-plugin-switcher-collapsed px-1.5 gap-0.5 text-caption rounded-md font-medium ${

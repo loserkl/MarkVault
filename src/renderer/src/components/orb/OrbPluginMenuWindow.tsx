@@ -38,7 +38,7 @@ import {
   type OrbMenuResizeEdge
 } from '@shared/floatingOrb'
 import { PluginIcon } from '../PluginIcon'
-import { CloseButton, formatShortcut, IconButton, Kbd, SearchField } from '../../ui'
+import { CloseButton, formatShortcut, IconButton, Kbd, SearchField, useDelayedLoading } from '../../ui'
 import { OrbMenuSettingsView } from './OrbMenuSettingsView'
 import { OrbRenameModal, type OrbRenameModalTarget } from './OrbRenameModal'
 import { OrbShortcutModal, type OrbShortcutModalTarget } from './OrbShortcutModal'
@@ -125,6 +125,7 @@ export function OrbPluginMenuWindow() {
   const [platform, setPlatform] = useState<string>('darwin')
   const [status, setStatus] = useState<FloatingOrbStatus | null>(null)
   const [loaded, setLoaded] = useState(false)
+  const showColdLoading = useDelayedLoading(!loaded)
   const [view, setView] = useState<'grid' | 'settings'>('grid')
   const [settingsMounted, setSettingsMounted] = useState(false)
   const [query, setQuery] = useState('')
@@ -992,7 +993,7 @@ export function OrbPluginMenuWindow() {
         </header>
 
         {settingsMounted && (
-          <div className={view === 'settings' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
+          <div className={view === 'settings' ? 'mv-fade-in flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
             <OrbMenuSettingsView
               status={status}
               externalApps={externalApps}
@@ -1004,7 +1005,7 @@ export function OrbPluginMenuWindow() {
             />
           </div>
         )}
-        <div className={view === 'grid' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
+        <div className={view === 'grid' ? 'mv-fade-in flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
             {/* Search */}
             <div className="px-2.5 pt-1.5 pb-1 shrink-0">
               <SearchField
@@ -1029,9 +1030,13 @@ export function OrbPluginMenuWindow() {
               aria-label="快捷入口、插件与系统应用列表"
             >
               {!loaded ? (
-                <div className="h-full flex items-center justify-center text-caption text-tertiary">
-                  正在加载…
-                </div>
+                showColdLoading ? (
+                  <div className="h-full flex items-center justify-center text-caption text-tertiary">
+                    正在加载…
+                  </div>
+                ) : (
+                  <div className="h-full" aria-busy="true" />
+                )
               ) : gridItems.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center gap-1.5 text-center px-4">
                   <Puzzle className="w-5 h-5 text-tertiary" strokeWidth={1.75} />

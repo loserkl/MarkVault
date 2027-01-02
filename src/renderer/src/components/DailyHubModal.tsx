@@ -28,6 +28,7 @@ import {
   formatShortcut,
   IconButton,
   MenuItem,
+  useDelayedLoading,
   MenuSeparator,
   PortalMenu,
   SegmentedControl,
@@ -80,6 +81,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
   const [reminders, setReminders] = useState<ReminderItem[]>([])
   const [summary, setSummary] = useState<DailySummary | null>(null)
   const [loaded, setLoaded] = useState(false)
+  const showInitialLoading = useDelayedLoading(!loaded)
   const [filter, setFilter] = useState<'pending' | 'done'>('pending')
   const [editingItem, setEditingItem] = useState<ReminderItem | null>(null)
   const [selectMode, setSelectMode] = useState(false)
@@ -503,9 +505,13 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
             </div>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 space-y-2">
+          <div key={filter} className="mv-fade-in flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 space-y-2">
             {!loaded && filtered.length === 0 ? (
-              <div className="py-12 text-center text-footnote text-tertiary">正在加载提醒…</div>
+              showInitialLoading ? (
+                <div className="py-12 text-center text-footnote text-tertiary">正在加载提醒…</div>
+              ) : (
+                <div className="py-12 min-h-[80px]" aria-busy="true" />
+              )
             ) : filtered.length === 0 ? (
               <div className="py-12 px-4 text-center space-y-1.5">
                 <div className="text-footnote text-secondary">

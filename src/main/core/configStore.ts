@@ -72,6 +72,16 @@ import {
 } from '../../shared/webToolEnhancements'
 import { MEMORY_POLICY_PROFILES } from './memoryManager'
 
+const DEFAULT_FLOATING_AUTO_CLOSE_SECONDS = 5
+
+function normalizeFloatingAutoCloseSeconds(raw: unknown): number {
+  if (raw === 0) return 0
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return Math.max(3, Math.min(120, Math.round(raw)))
+  }
+  return DEFAULT_FLOATING_AUTO_CLOSE_SECONDS
+}
+
 export interface HistoryRetentionConfig {
   screenshotMaxItems: number
   screenshotMaxBytes: number
@@ -1216,6 +1226,7 @@ export class ConfigStore {
       systemNotification: raw?.systemNotification ?? true,
       floatingPopup: raw?.floatingPopup ?? true,
       soundEnabled: raw?.soundEnabled ?? true,
+      floatingAutoCloseSeconds: normalizeFloatingAutoCloseSeconds(raw?.floatingAutoCloseSeconds),
       defaultIntervalMinutes: clampIntervalMinutes(raw?.defaultIntervalMinutes) ?? DEFAULT_INTERVAL_MINUTES,
       defaultIntervalDays: raw?.defaultIntervalDays === 'daily' ? 'daily' : DEFAULT_INTERVAL_DAYS,
       defaultIntervalWindowStart: win.windowStartMin,
@@ -1246,6 +1257,10 @@ export class ConfigStore {
     this.data.notificationPrefs = {
       ...prev,
       ...patch,
+      floatingAutoCloseSeconds:
+        patch.floatingAutoCloseSeconds !== undefined
+          ? normalizeFloatingAutoCloseSeconds(patch.floatingAutoCloseSeconds)
+          : prev.floatingAutoCloseSeconds,
       defaultIntervalMinutes:
         patch.defaultIntervalMinutes !== undefined
           ? (clampIntervalMinutes(patch.defaultIntervalMinutes) ?? prev.defaultIntervalMinutes)

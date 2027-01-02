@@ -5,6 +5,7 @@ import { usePresence } from '../hooks/usePresence'
 import { IconButton } from './IconButton'
 import { CloseButton } from './ControlButtons'
 import { closeExternalPortalMenus, hasOpenPortalMenu } from './Menu'
+import { dismissActiveTooltip } from './Tooltip'
 import { ResizeHandles, useModalResize } from './ResizableModal'
 import type { PageGuideContent } from '../data/pageGuides'
 import { isPageGuideTourOpen, PageGuide, PageGuideScopeContext, popPageGuideScope, pushPageGuideScope } from './PageGuide'
@@ -311,7 +312,9 @@ export const Sheet: React.FC<SheetProps> = ({
     const panel = panelRef.current
     if (!open || !panel || !isTopSheetLayer(sheetId) || isPageGuideTourOpen()) return
     if (isStandaloneRoot && !standaloneVisible) return
-    if (standaloneRevealSeq === 0 && panel.contains(document.activeElement)) return
+    const activeEl = document.activeElement as HTMLElement | null
+    const activeInHeading = Boolean(activeEl?.closest('.mv-dialog-heading'))
+    if (standaloneRevealSeq === 0 && activeEl && panel.contains(activeEl) && !activeInHeading) return
 
     const target = initialSheetFocus(panel)
     if (!isEditableElement(target)) {
@@ -319,6 +322,7 @@ export const Sheet: React.FC<SheetProps> = ({
     } else {
       delete panel.dataset.suppressAutoFocusRing
     }
+    dismissActiveTooltip()
     if (document.activeElement !== target) target.focus({ preventScroll: true })
   }, [open, isStandaloneRoot, sheetId, standaloneVisible, standaloneRevealSeq])
 
@@ -371,9 +375,25 @@ export const Sheet: React.FC<SheetProps> = ({
         }
       }
     }
+    const onWindowFocus = () => {
+      if (!isTopSheetLayer(sheetId) || isPageGuideTourOpen()) return
+      const activeEl = document.activeElement as HTMLElement | null
+      if (
+        activeEl &&
+        activeEl.closest('.mv-dialog-heading') &&
+        panel.contains(activeEl) &&
+        !isEditableElement(activeEl)
+      ) {
+        panel.dataset.suppressAutoFocusRing = 'true'
+        panel.focus({ preventScroll: true })
+        dismissActiveTooltip()
+      }
+    }
     window.addEventListener('keydown', onKeyDown, false)
+    window.addEventListener('focus', onWindowFocus)
     return () => {
       window.removeEventListener('keydown', onKeyDown, false)
+      window.removeEventListener('focus', onWindowFocus)
       if (
         prevActive?.isConnected &&
         !panel.contains(prevActive) &&

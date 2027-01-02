@@ -271,6 +271,7 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
       maxOutputTokens?: number
       reasoningEffort?: AiReasoningEffort
       enableTools?: boolean
+      enablePluginTools?: boolean
       useMemory?: boolean
       expectedBaseUrl?: string
       sources?: AiCitationItem[]
@@ -384,7 +385,14 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
     const isDirectImageRequest =
       isDedicatedImageGenModel(target.model) || params.capability === 'media.generate-image'
 
-    const useAgentTools = Boolean(!isDirectImageRequest && params.enableTools && cfg.features?.agentTools)
+    const useFullAgentTools = Boolean(!isDirectImageRequest && params.enableTools && cfg.features?.agentTools)
+    const usePluginOnlyTools = Boolean(
+      !isDirectImageRequest &&
+        !useFullAgentTools &&
+        params.enablePluginTools &&
+        vault.workspaceAdapter.installHtmlPlugin
+    )
+    const useAgentTools = useFullAgentTools || usePluginOnlyTools
     const runPromise: Promise<string> = isDirectImageRequest
       ? runGatewayImageGeneration({
           target,
@@ -410,6 +418,7 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
             target,
             messages,
             workspace: vault.workspaceAdapter,
+            toolScope: useFullAgentTools ? 'all' : 'plugins-only',
             redactSensitive: Boolean(cfg.features?.redactSensitive),
             reasoningEffort: params.reasoningEffort,
             signal: controller.signal,

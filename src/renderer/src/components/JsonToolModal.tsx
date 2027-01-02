@@ -22,6 +22,8 @@ import {
   Link2,
   Minimize2,
   Pencil,
+  Pin,
+  PinOff,
   Plus,
   Quote,
   Search,
@@ -77,6 +79,7 @@ import {
   repairRelaxedJson,
   serializeJsonTabs,
   setValueAtPath,
+  togglePinJsonTab,
   unescapeJsonString,
   unicodeDecodeJson,
   type JsonIndent,
@@ -591,7 +594,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
     const previous = lastSaved.current
     if (previous.activeTabId === state.activeTabId && previous.tabs.length === state.tabs.length &&
       state.tabs.every((tab, i) => tab.id === previous.tabs[i].id && tab.title === previous.tabs[i].title &&
-        tab.rawText === previous.tabs[i].rawText)) return
+        tab.rawText === previous.tabs[i].rawText && Boolean(tab.pinned) === Boolean(previous.tabs[i].pinned))) return
 
     const useDisk = state.tabs.reduce((total, tab) => total + tab.rawText.length, 0) > MAX_PERSIST_CHARS
     try {
@@ -1036,13 +1039,27 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
     setRenamingTab(null)
   }, [notify])
 
+  const handleTogglePinTab = useCallback((targetId: string) => {
+    setTabState((prev) => ({
+      ...prev,
+      tabs: togglePinJsonTab(prev.tabs, targetId)
+    }))
+    setTabCtxMenu(null)
+  }, [])
+
   const handleCloseTab = useCallback((targetId: string) => {
+    const target = tabStateRef.current.tabs.find((t) => t.id === targetId)
+    if (target?.pinned) {
+      notify('当前页签已固定，取消固定后可关闭', 'info')
+      setTabCtxMenu(null)
+      return
+    }
     setTabState((prev) => closeJsonTab(prev.tabs, prev.activeTabId, targetId))
     setEditingNode(null)
     setAddingChild(null)
     setRenamingTab((prev) => (prev?.id === targetId ? null : prev))
     setTabCtxMenu(null)
-  }, [])
+  }, [notify])
 
   const handleDuplicateTab = useCallback(
     (targetId: string) => {
@@ -1113,6 +1130,11 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
         e.preventDefault()
         e.stopPropagation()
         const curr = tabStateRef.current
+        const active = curr.tabs.find((t) => t.id === curr.activeTabId)
+        if (active?.pinned) {
+          notify('当前页签已固定，取消固定后可关闭', 'info')
+          return
+        }
         if (curr.tabs.length > 1) {
           handleCloseTab(curr.activeTabId)
         } else {
@@ -1134,7 +1156,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [open, layout, handleCreateTab, handleCloseTab, handleSelectTab, onClose])
+  }, [open, layout, handleCreateTab, handleCloseTab, handleSelectTab, onClose, notify])
 
   useEffect(() => {
     setSearchCollapsedIds((prev) => (prev.size === 0 ? prev : new Set()))
@@ -1859,7 +1881,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                     onMouseDown={(e) => {
                       if (e.button === 1) {
                         e.preventDefault()
-                        handleCloseTab(tab.id)
+                        if (!tab.pinned) handleCloseTab(tab.id)
                       }
                     }}
                     onContextMenu={(e) => {
@@ -1873,23 +1895,33 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                         handleSelectTab(tab.id)
                       }
                     }}
-                    title={`${tab.title}（双击重命名，右键更多操作）`}
+                    title={`${tab.title}${tab.pinned ? ' · 已固定' : ''}（双击重命名，右键更多操作）`}
                     className={`group shrink-0 max-w-[190px] h-7 pl-2.5 pr-1.5 rounded-md border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                       isActive
                         ? 'bg-window dark:bg-elevated border-separator/90 text-primary shadow-card font-medium'
-                        : 'bg-transparent border-transparent text-secondary hover:text-primary hover:bg-subtle/80'
+                        : tab.pinned
+                          ? 'bg-accent-soft/25 border-accent/25 text-primary hover:bg-accent-soft/40'
+                          : 'bg-transparent border-transparent text-secondary hover:text-primary hover:bg-subtle/80'
                     }`}
                   >
-                    <span
-                      aria-hidden="true"
-                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        status === 'valid'
-                          ? 'bg-success'
-                          : status === 'error'
-                            ? 'bg-danger'
-                            : 'bg-tertiary/50'
-                      }`}
-                    />
+                    {tab.pinned ? (
+                      <Pin
+                        aria-hidden="true"
+                        className="w-2.5 h-2.5 shrink-0 text-accent fill-current"
+                        strokeWidth={2}
+                      />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          status === 'valid'
+                            ? 'bg-success'
+                            : status === 'error'
+                              ? 'bg-danger'
+                              : 'bg-tertiary/50'
+                        }`}
+                      />
+                    )}
                     {isRenaming ? (
                       <input
                         autoFocus
@@ -1921,9 +1953,21 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                       <span className="truncate text-footnote">{tab.title}</span>
                     )}
 
-                    {(tabs.length > 1 || tab.rawText.trim().length > 0) && !isRenaming && (
+                    {!isRenaming && (tab.pinned ? (
+                      <IconButton
+                        size="xs"
+                        label={`取消固定页签 ${tab.title}`}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          handleTogglePinTab(tab.id)
+                        }}
+                        className="w-4 h-4 p-0 text-tertiary opacity-65 hover:opacity-100 hover:text-accent"
+                      >
+                        <PinOff className="w-3 h-3" strokeWidth={1.75} />
+                      </IconButton>
+                    ) : (tabs.length > 1 || tab.rawText.trim().length > 0) ? (
                       <TabCloseButton label={tabs.length > 1 ? `关闭页签 ${tab.title}` : '重置当前页签'} active={isActive} onClick={(event) => { event.stopPropagation(); handleCloseTab(tab.id) }} />
-                    )}
+                    ) : null)}
                   </div>
                 )
               })}
@@ -3176,44 +3220,64 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
           widthClass="w-44"
           onClose={() => setTabCtxMenu(null)}
         >
-          {tabCtxMenu && (
-            <>
-              <MenuItem
-                icon={<Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                label="重命名页签"
-                onSelect={() => {
-                  const target = tabCtxMenu.tab
-                  setTabCtxMenu(null)
-                  setRenamingTab({ id: target.id, draft: target.title })
-                }}
-              />
-              <MenuItem
-                icon={<CopyPlus className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                label="复制页签"
-                disabled={tabs.length >= MAX_JSON_WORKBENCH_TABS}
-                onSelect={() => handleDuplicateTab(tabCtxMenu.tab.id)}
-              />
-              <MenuSeparator />
-              <MenuItem
-                icon={<X className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                label={tabs.length > 1 ? '关闭当前页签' : '清空并重置页签'}
-                shortcut={tabs.length > 1 ? 'Mod+W' : undefined}
-                onSelect={() => handleCloseTab(tabCtxMenu.tab.id)}
-              />
-              {tabs.length > 1 && (
+          {tabCtxMenu && (() => {
+            const hasUnpinnedOther = tabs.some((t) => t.id !== tabCtxMenu.tab.id && !t.pinned)
+            const hasUnpinnedRight = tabs.slice(tabCtxMenu.index + 1).some((t) => !t.pinned)
+            return (
+              <>
                 <MenuItem
-                  label="关闭其他页签"
-                  onSelect={() => handleCloseOtherTabs(tabCtxMenu.tab.id)}
+                  icon={
+                    tabCtxMenu.tab.pinned
+                      ? <PinOff className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      : <Pin className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  }
+                  label={tabCtxMenu.tab.pinned ? '取消固定页签' : '固定页签'}
+                  onSelect={() => handleTogglePinTab(tabCtxMenu.tab.id)}
                 />
-              )}
-              {tabCtxMenu.index < tabs.length - 1 && (
                 <MenuItem
-                  label="关闭右侧页签"
-                  onSelect={() => handleCloseRightTabs(tabCtxMenu.tab.id)}
+                  icon={<Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  label="重命名页签"
+                  onSelect={() => {
+                    const target = tabCtxMenu.tab
+                    setTabCtxMenu(null)
+                    setRenamingTab({ id: target.id, draft: target.title })
+                  }}
                 />
-              )}
-            </>
-          )}
+                <MenuItem
+                  icon={<CopyPlus className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  label="复制页签"
+                  disabled={tabs.length >= MAX_JSON_WORKBENCH_TABS}
+                  onSelect={() => handleDuplicateTab(tabCtxMenu.tab.id)}
+                />
+                <MenuSeparator />
+                <MenuItem
+                  icon={<X className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  label={
+                    tabCtxMenu.tab.pinned
+                      ? '已固定（取消固定后可关闭）'
+                      : tabs.length > 1
+                        ? '关闭当前页签'
+                        : '清空并重置页签'
+                  }
+                  disabled={Boolean(tabCtxMenu.tab.pinned)}
+                  shortcut={!tabCtxMenu.tab.pinned && tabs.length > 1 ? 'Mod+W' : undefined}
+                  onSelect={() => handleCloseTab(tabCtxMenu.tab.id)}
+                />
+                {hasUnpinnedOther && (
+                  <MenuItem
+                    label="关闭其他页签"
+                    onSelect={() => handleCloseOtherTabs(tabCtxMenu.tab.id)}
+                  />
+                )}
+                {hasUnpinnedRight && (
+                  <MenuItem
+                    label="关闭右侧页签"
+                    onSelect={() => handleCloseRightTabs(tabCtxMenu.tab.id)}
+                  />
+                )}
+              </>
+            )
+          })()}
         </PortalMenu>
       </div>
       )}

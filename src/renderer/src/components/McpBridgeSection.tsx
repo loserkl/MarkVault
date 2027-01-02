@@ -25,7 +25,7 @@ import {
   type McpClientTargetId
 } from '@shared/mcpBridge'
 import type { Folder } from '@shared/types'
-import { Button, DropdownSelect, SegmentedControl, Switch, TextField } from '../ui'
+import { Button, DropdownSelect, SegmentedControl, Switch, TextField, useDelayedLoading } from '../ui'
 import { copyTextToClipboard } from '../utils/clipboardWrite'
 
 interface McpBridgeSectionProps {
@@ -138,16 +138,25 @@ function buildSortedFolderPaths(folders: Folder[]): string[] {
   return paths.sort((a, b) => a.localeCompare(b, 'zh-CN'))
 }
 
+let cachedMcpState: {
+  status: McpBridgeStatus
+  snippets: McpBridgeClientSnippets | null
+  folderPaths: string[]
+} | null = null
+
 export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) => {
-  const [status, setStatus] = useState<McpBridgeStatus | null>(null)
-  const [snippets, setSnippets] = useState<McpBridgeClientSnippets | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [status, setStatus] = useState<McpBridgeStatus | null>(() => cachedMcpState?.status ?? null)
+  const [snippets, setSnippets] = useState<McpBridgeClientSnippets | null>(() => cachedMcpState?.snippets ?? null)
+  const [loading, setLoading] = useState(() => !cachedMcpState)
+  const showLoading = useDelayedLoading(loading && !status)
   const [busy, setBusy] = useState(false)
   const [installingId, setInstallingId] = useState<McpClientTargetId | null>(null)
-  const [portDraft, setPortDraft] = useState(String(DEFAULT_MCP_BRIDGE_PORT))
+  const [portDraft, setPortDraft] = useState(() =>
+    String(cachedMcpState?.status.preferredPort || DEFAULT_MCP_BRIDGE_PORT)
+  )
   const [snippetTab, setSnippetTab] = useState<SnippetTab>('json')
   const [selectedRuleFolder, setSelectedRuleFolder] = useState('')
-  const [folderPaths, setFolderPaths] = useState<string[]>([])
+  const [folderPaths, setFolderPaths] = useState<string[]>(() => cachedMcpState?.folderPaths ?? [])
   const [showAllClients, setShowAllClients] = useState(false)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all')
@@ -159,9 +168,11 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
         window.api.getMcpBridgeSnippets(),
         window.api.listFolders().catch(() => [] as Folder[])
       ])
+      const sortedPaths = buildSortedFolderPaths(folders)
+      cachedMcpState = { status: nextStatus, snippets: nextSnippets, folderPaths: sortedPaths }
       setStatus(nextStatus)
       setSnippets(nextSnippets)
-      setFolderPaths(buildSortedFolderPaths(folders))
+      setFolderPaths(sortedPaths)
       setPortDraft(String(nextStatus.preferredPort || DEFAULT_MCP_BRIDGE_PORT))
     } catch (err) {
       onToast(`加载 MCP 通道失败：${formatIpcError(err)}`, 'error')
@@ -332,10 +343,12 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
   )
 
   if (loading || !status) {
-    return (
+    return showLoading ? (
       <div className="mv-settings-group px-4 py-5 text-footnote text-tertiary">
         正在加载 MCP 服务…
       </div>
+    ) : (
+      <div className="mv-settings-group px-4 py-5 min-h-[60px]" aria-busy="true" />
     )
   }
 
