@@ -4,10 +4,10 @@
 
 纯本地 Markdown 笔记软件，内置一套写代码、办公常用的离线小工具。
 
-macOS / Windows · 笔记存本地文件夹 · 不登录离线可用 · 4.88 MB 签名热更新
+macOS / Windows · 笔记存本地文件夹 · 不登录离线可用 · 4.89 MB 签名热更新
 
-[![Release](https://img.shields.io/badge/Release-v0.3.31-2563eb.svg)](#下载安装)
-[![Hot Update](https://img.shields.io/badge/Hot%20Update-4.88%20MB-10b981.svg)](#下载安装)
+[![Release](https://img.shields.io/badge/Release-v0.3.32-2563eb.svg)](#下载安装)
+[![Hot Update](https://img.shields.io/badge/Hot%20Update-4.89%20MB-10b981.svg)](#下载安装)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-lightgrey.svg)](#下载安装)
 [![GitHub Stars](https://img.shields.io/github/stars/loserkl/MarkVault?style=flat&logo=github)](https://github.com/loserkl/MarkVault/stargazers)
@@ -94,8 +94,8 @@ macOS / Windows · 笔记存本地文件夹 · 不登录离线可用 · 4.88 MB 
 
 ## 下载安装
 
-- **已安装旧版本**：打开「设置 → 关于与隐私 → 软件更新」，直接拉取 `v0.3.31`（`4.88 MB` 热更新，免重装）。
-- **首次安装**：直接下载对应系统的最新完整安装包（`v0.3.31`）。
+- **已安装旧版本（v0.3.23+）**：打开「设置 → 关于与隐私 → 软件更新」，直接拉取 `v0.3.32`（`4.89 MB` 热更新，免重装）。
+- **首次安装**：直接下载对应系统的最新完整安装包（`v0.3.31`，装完可一键热更新至 `v0.3.32`）。
 
 | 平台 | 国内下载（Gitee） | 单文件下载（GitHub） |
 | --- | --- | --- |
