@@ -26,11 +26,15 @@ import {
 import {
   Button,
   Checkbox,
+  hasOpenPortalMenu,
   IconButton,
+  SatinCollapse,
   SearchField,
   SegmentedControl,
   Select
 } from '../../ui'
+import { isConfirmDialogOpen } from '../../hooks/useHotkeys'
+import { isPageGuideTourOpen } from '../../ui/PageGuide'
 import { readComparableDocument } from '../../utils/workbenchData'
 import { SplitPane } from './SplitPane'
 import {
@@ -629,10 +633,45 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
     setNewParentDir(oldParentDir)
   }
 
+  const lastSelectedHunkCountRef = useRef(0)
+  if (selectedHunks.length > 0) lastSelectedHunkCountRef.current = selectedHunks.length
+  const displaySelectedHunkCount = selectedHunks.length || lastSelectedHunkCountRef.current
+
+  useEffect(() => {
+    if (selectedHunkIds.size === 0) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        e.key !== 'Escape' ||
+        e.isComposing ||
+        e.keyCode === 229 ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        isConfirmDialogOpen() ||
+        hasOpenPortalMenu() ||
+        isPageGuideTourOpen()
+      ) {
+        return
+      }
+      const target = e.target as HTMLElement | null
+      const inEditable = Boolean(
+        target && (target.matches('input, textarea, select') || target.isContentEditable)
+      )
+      if (inEditable) return
+      e.preventDefault()
+      e.stopPropagation()
+      setSelectedHunkIds(new Set())
+    }
+    document.addEventListener('keydown', onKeyDown, false)
+    return () => document.removeEventListener('keydown', onKeyDown, false)
+  }, [selectedHunkIds.size])
+
   return (
     <WorkbenchLayout
       {...tool}
       flush
+      preventEscInEditable
       title="文档对比"
       subtitle="Word (.docx) / Markdown / 文本并排对比与词级差异高亮"
       icon={<FileDiff className="w-4 h-4 text-accent" strokeWidth={1.75} />}
@@ -905,7 +944,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
 
       {/* Collapsible dual document editor */}
       {inputsOpen && (
-        <div className="h-[42%] min-h-[170px] shrink-0 border-b border-separator flex overflow-hidden">
+        <div className="mv-fade-in h-[42%] min-h-[170px] shrink-0 border-b border-separator flex overflow-hidden">
           <SplitPane
             storageKey="mv:split:docdiff:inputs"
             defaultRatio={50}
@@ -1016,20 +1055,21 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
       )}
 
       {/* Selected Diff Hunks Action Bar */}
-      {selectedHunks.length > 0 && (
-        <div className="shrink-0 border-b border-accent/30 bg-accent-soft/50 px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+      <SatinCollapse open={selectedHunks.length > 0} unmountOnExit className="shrink-0">
+        <div className="border-b border-accent/30 bg-accent-soft/50 px-4 py-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-caption">
-            <span className="font-semibold text-primary">已勾选 {selectedHunks.length} / {diffHunks.length} 处差异</span>
-            {selectedHunks.length < diffHunks.length && (
+            <span className="font-semibold text-primary">已勾选 {displaySelectedHunkCount} / {diffHunks.length} 处差异</span>
+            {displaySelectedHunkCount < diffHunks.length && (
               <Button
                 size="xs"
                 variant="plain"
+                disabled={selectedHunks.length === 0}
                 onClick={() => setSelectedHunkIds(new Set(diffHunks.map((h) => h.id)))}
               >
                 全选
               </Button>
             )}
-            <Button size="xs" variant="plain" onClick={() => setSelectedHunkIds(new Set())}>
+            <Button size="xs" variant="plain" disabled={selectedHunks.length === 0} onClick={() => setSelectedHunkIds(new Set())}>
               取消选择
             </Button>
           </div>
@@ -1037,6 +1077,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
             <Button
               size="xs"
               variant="secondary"
+              disabled={selectedHunks.length === 0}
               icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => void handleCopyHunks(selectedHunks)}
             >
@@ -1045,8 +1086,8 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
             <Button
               size="xs"
               variant="secondary"
-              disabled={!tool.hasActiveNote}
-              title={tool.hasActiveNote ? `仅插入选中的 ${selectedHunks.length} 处差异到当前笔记` : '请先在主窗口打开或解锁一篇笔记'}
+              disabled={!tool.hasActiveNote || selectedHunks.length === 0}
+              title={tool.hasActiveNote ? `仅插入选中的 ${displaySelectedHunkCount} 处差异到当前笔记` : '请先在主窗口打开或解锁一篇笔记'}
               icon={<FileInput className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => void handleInsertHunks(selectedHunks)}
             >
@@ -1055,7 +1096,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
             <Button
               size="xs"
               variant="primary"
-              disabled={sendingToAi}
+              disabled={sendingToAi || selectedHunks.length === 0}
               icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => void handleSendHunksToAi(selectedHunks)}
             >
@@ -1063,7 +1104,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
             </Button>
           </div>
         </div>
-      )}
+      </SatinCollapse>
 
       {/* Full-height Diff Viewer */}
       <div ref={diffScrollRef} className="flex-1 min-h-0 overflow-auto mv-thin-scroll bg-[var(--mv-code-card-bg)] font-mono text-footnote leading-[22px] select-text">
@@ -1101,7 +1142,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
             两份文档内容完全一致（0 处差异）
           </div>
         ) : viewMode === 'side-by-side' ? (
-          <div className="min-w-[540px]">
+          <div key="side-by-side" className="mv-fade-in min-w-[540px]">
             <div data-custom-bg-solid="true" className="sticky top-0 z-10 grid grid-cols-2 border-b border-separator bg-list text-caption font-sans font-semibold text-secondary">
               <div className="px-3 py-1.5 border-r border-separator truncate">原文档 · {oldName}</div>
               <div className="px-3 py-1.5 truncate">新文档 · {newName}</div>
@@ -1215,7 +1256,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
             )}
           </div>
         ) : (
-          <div>
+          <div key="unified" className="mv-fade-in">
             {renderedVisibleItems.map((item) => {
               if (item.type === 'gap') {
                 return (

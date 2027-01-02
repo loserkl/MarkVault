@@ -16,7 +16,9 @@ import {
   type ReactNode
 } from 'react'
 import {
+  ArrowLeft,
   ArrowLeftRight,
+  ArrowRight,
   ArrowUp,
   Check,
   CheckSquare,
@@ -46,7 +48,6 @@ import {
   Pencil,
   Pin,
   Plus,
-  RotateCcw,
   ScanText,
   Search,
   SlidersHorizontal,
@@ -59,6 +60,7 @@ import {
 import {
   classifySearchEntryCategory,
   computeRelativeSearchPath,
+  createDirectoryHistory,
   describeSearchEntryActions,
   getParentDirectoryPath,
   getParentDirLabel,
@@ -74,8 +76,11 @@ import {
   looksLikeDirectPathInput,
   parseAdvancedSearchTokens,
   parseDirectPathInput,
+  pushDirectoryHistory,
   resolveSearchEntryToolHandoff,
   splitPathBreadcrumbs,
+  stepDirectoryHistory,
+  type DirectoryHistoryState,
   type SearchEntryToolHandoff
 } from '@shared/folderSearchActions'
 import { WORKBENCH_PLUGIN_MANIFESTS } from '@shared/workbenchPlugins'
@@ -96,7 +101,9 @@ import {
   Checkbox,
   DropdownSelect,
   FilterChip,
+  hasOpenPortalMenu,
   IconButton,
+  isPageGuideTourOpen,
   MenuItem,
   MenuSeparator,
   PluginSheet,
@@ -105,8 +112,10 @@ import {
   SearchField,
   SegmentedControl,
   StandalonePluginContext,
-  Switch
+  Switch,
+  useDelayedLoading
 } from '../../ui'
+import { isConfirmDialogOpen } from '../../hooks/useHotkeys'
 import { registerMemoryCache } from '../../utils/cacheRegistry'
 import { formatRelativeTime } from '../../utils/format'
 import { scrollItemIntoView } from '../../utils/scrollItemIntoView'
@@ -331,7 +340,15 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   )
   const [listRecursive, setListRecursive] = useState(false)
   const [directory, setDirectory] = useState<string | null>(() => readStoredLastDir())
-  const [previousDirectory, setPreviousDirectory] = useState<string | null | undefined>(undefined)
+  const [dirHistory, setDirHistory] = useState<DirectoryHistoryState>(() =>
+    createDirectoryHistory(readStoredLastDir())
+  )
+  const dirHistoryRef = useRef(dirHistory)
+  dirHistoryRef.current = dirHistory
+  const canGoBack = dirHistory.index > 0
+  const canGoForward = dirHistory.index < dirHistory.entries.length - 1
+  const prevHistoryDir = canGoBack ? dirHistory.entries[dirHistory.index - 1] : undefined
+  const nextHistoryDir = canGoForward ? dirHistory.entries[dirHistory.index + 1] : undefined
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [pathEditorOpen, setPathEditorOpen] = useState(false)
   const [pathInput, setPathInput] = useState('')
@@ -372,15 +389,22 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   const [handoffBusy, setHandoffBusy] = useState(false)
   const [installingTargetId, setInstallingTargetId] = useState<string | null>(null)
 
-  // Inline Preview state (strictly single-file, on-demand, zero stale render on cancel)
+  // Inline Preview state (live QuickLook-style, single-file, zero stale render on cancel)
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewEntry, setPreviewEntry] = useState<PathSearchMatch | null>(null)
   const [previewLoading, setPreviewLoading] = useState(false)
+  const showPreviewLoading = useDelayedLoading(previewLoading)
   const [previewData, setPreviewData] = useState<FolderSearchPreviewResult | null>(null)
   const [previewError, setPreviewError] = useState('')
   const [previewCopied, setPreviewCopied] = useState(false)
   const previewSeqRef = useRef(0)
   const previewCopyTimerRef = useRef<number | null>(null)
+  const previewEntryRef = useRef<PathSearchMatch | null>(null)
+  previewEntryRef.current = previewEntry
+  const previewLoadingRef = useRef(previewLoading)
+  previewLoadingRef.current = previewLoading
+  const previewDrawerRef = useRef<HTMLDivElement>(null)
+  const selectionAnchorIndexRef = useRef<number | null>(null)
 
   // Attachment confirmation & batch attach state
   const [attachConfirmEntries, setAttachConfirmEntries] = useState<PathSearchMatch[]>([])
@@ -560,6 +584,9 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
           verifiedRestoredDirRef.current = null
           writeStoredLastDir(null)
           setDirectory(null)
+          const resetHistory = createDirectoryHistory(null)
+          dirHistoryRef.current = resetHistory
+          setDirHistory(resetHistory)
           setResultQueryKey('')
           return
         }
@@ -609,6 +636,14 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     })
   }, [])
 
+  const removeHistoryQuery = useCallback((target: string) => {
+    setSearchHistory((prev) => {
+      const next = prev.filter((q) => q !== target)
+      writeStringListPref(HISTORY_STORAGE_KEY, next)
+      return next
+    })
+  }, [])
+
   const recordRecentDir = useCallback((dirPath: string) => {
     const trimmed = dirPath.trim()
     if (!trimmed) return
@@ -619,24 +654,36 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     })
   }, [])
 
+  const isDirPinned = useCallback(
+    (dirPath: string | null | undefined) =>
+      Boolean(dirPath && pinnedDirs.some((d) => isSameSearchPath(d, dirPath))),
+    [pinnedDirs]
+  )
+
   const togglePinDir = useCallback((dirPath: string) => {
     setPinnedDirs((prev) => {
-      const exists = prev.includes(dirPath)
-      const next = exists ? prev.filter((d) => d !== dirPath) : [dirPath, ...prev].slice(0, MAX_RECENT_DIRS)
+      const exists = prev.some((d) => isSameSearchPath(d, dirPath))
+      const next = exists
+        ? prev.filter((d) => !isSameSearchPath(d, dirPath))
+        : [dirPath, ...prev].slice(0, MAX_RECENT_DIRS)
       writeStringListPref(PINNED_DIRS_STORAGE_KEY, next)
       return next
     })
   }, [])
 
   const closePreview = useCallback((restoreRowFocus = false) => {
+    const wasLoading = previewLoadingRef.current
     previewSeqRef.current += 1
+    previewEntryRef.current = null
     setPreviewOpen(false)
     setPreviewLoading(false)
     setPreviewData(null)
     setPreviewError('')
     setPreviewEntry(null)
     setPreviewCopied(false)
-    void window.api.cancelWorkbenchJob?.().catch(() => undefined)
+    if (wasLoading) {
+      void window.api.cancelWorkbenchJob?.().catch(() => undefined)
+    }
     if (restoreRowFocus) {
       requestAnimationFrame(() => {
         const rowEl = document.getElementById(`${listId}-${activeIndex}`)
@@ -646,21 +693,28 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   }, [activeIndex, listId])
 
   const openPreview = useCallback(async (entry: PathSearchMatch) => {
-    if (!getSearchPreviewKind(entry)) return
-    const seq = ++previewSeqRef.current
     setMenuState(null)
+    previewEntryRef.current = entry
     setPreviewEntry(entry)
     setPreviewOpen(true)
+    setPreviewCopied(false)
+    if (!getSearchPreviewKind(entry)) {
+      previewSeqRef.current += 1
+      setPreviewLoading(false)
+      setPreviewError('')
+      setPreviewData(null)
+      return
+    }
+    const seq = ++previewSeqRef.current
     setPreviewLoading(true)
     setPreviewError('')
-    setPreviewData(null)
-    setPreviewCopied(false)
     try {
       const data = await window.api.previewWorkbenchSearchResult(entry.path, entry.matchLine)
       if (previewSeqRef.current !== seq) return
       setPreviewData(data)
     } catch (failure) {
       if (previewSeqRef.current !== seq) return
+      setPreviewData(null)
       setPreviewError(messageFor(failure, '无法预览该文件'))
     } finally {
       if (previewSeqRef.current === seq) {
@@ -669,25 +723,20 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     }
   }, [])
 
-  // Layered Escape: capture phase so preview / path editor closes before Sheet closes
+  // Live QuickLook sync: when preview is open, smoothly follow selection changes (debounced 90ms)
   useEffect(() => {
-    if (!previewOpen && !pathEditorOpen) return
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        if (previewOpen) {
-          closePreview(true)
-        } else if (pathEditorOpen) {
-          setPathEditorOpen(false)
-          setPathInputError('')
-          inputRef.current?.focus({ preventScroll: true })
-        }
-      }
+    if (!previewOpen) return
+    if (multiSelect || (!resultStale && !selected)) {
+      closePreview(false)
+      return
     }
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [closePreview, pathEditorOpen, previewOpen])
+    if (resultStale || !selected) return
+    if (previewEntryRef.current?.path === selected.path) return
+    const timer = window.setTimeout(() => {
+      void openPreview(selected)
+    }, 90)
+    return () => window.clearTimeout(timer)
+  }, [closePreview, multiSelect, openPreview, previewOpen, resultStale, selected])
 
   const clearResult = useCallback(() => {
     setResult(null)
@@ -697,6 +746,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     setError('')
     setActionError('')
     setActiveIndex(0)
+    selectionAnchorIndexRef.current = null
     setVisibleLimit(LIST_RENDER_STEP)
     setResultsEvicted(false)
   }, [])
@@ -821,6 +871,9 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
             verifiedRestoredDirRef.current = null
             writeStoredLastDir(null)
             setDirectory(null)
+            const resetHistory = createDirectoryHistory(null)
+            dirHistoryRef.current = resetHistory
+            setDirHistory(resetHistory)
             setResult(null)
             setResultQueryKey('')
             return
@@ -828,6 +881,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
           setError('')
           setResult(next)
           setResultQueryKey(reqKey)
+          selectionAnchorIndexRef.current = null
           const nextScopeTag = directPath ? (next.resolvedDirectory ?? text) : (directory ?? 'system')
           setResultSurfaceKey(
             `${nextScopeTag}::${searchMode}::${category}::${sortBy}::${next.items.length > 0 ? 'items' : 'empty'}`
@@ -901,33 +955,37 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     visible
   ])
 
-  const changeQuery = (value: string) => {
-    if (value === query) return
-    setActionError('')
-    setError('')
-    setMenuState(null)
-    setForceKeywordQuery(null)
-    if (previewOpen) closePreview(false)
-    if (!value.trim()) {
-      if (directory !== null && searchMode === 'name') {
-        setError('')
-        setActiveIndex(0)
-        setVisibleLimit(LIST_RENDER_STEP)
-        setResultsEvicted(false)
-        setResultQueryKey('')
+  const changeQuery = useCallback(
+    (value: string) => {
+      if (value === queryRef.current) return
+      setActionError('')
+      setError('')
+      setMenuState(null)
+      setForceKeywordQuery(null)
+      if (previewOpen) closePreview(false)
+      if (!value.trim()) {
+        if (directoryRef.current !== null && searchMode === 'name') {
+          setError('')
+          setActiveIndex(0)
+          selectionAnchorIndexRef.current = null
+          setVisibleLimit(LIST_RENDER_STEP)
+          setResultsEvicted(false)
+          setResultQueryKey('')
+          setQuery(value)
+          return
+        }
+        clearResult()
         setQuery(value)
         return
       }
-      clearResult()
+      setResultsEvicted(false)
       setQuery(value)
-      return
-    }
-    setResultsEvicted(false)
-    setQuery(value)
-  }
+    },
+    [clearResult, closePreview, previewOpen, searchMode]
+  )
 
   const applyDirectoryScope = useCallback(
-    (nextDir: string | null, savePrevious = true) => {
+    (nextDir: string | null, recordHistory = true) => {
       const currentDirectPath = looksLikeDirectPathInput(queryRef.current.trim())
       if (isSameSearchPath(nextDir, directory)) {
         if (!currentDirectPath) return
@@ -940,13 +998,17 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
         setResultsEvicted(false)
         setResultQueryKey('')
         setActiveIndex(0)
+        selectionAnchorIndexRef.current = null
         setVisibleLimit(LIST_RENDER_STEP)
         if (nextDir === null) setResult(null)
         inputRef.current?.focus({ preventScroll: true })
         return
       }
-      if (savePrevious) setPreviousDirectory(directory)
-      else setPreviousDirectory(undefined)
+      if (recordHistory) {
+        const pushed = pushDirectoryHistory(dirHistoryRef.current, nextDir)
+        dirHistoryRef.current = pushed
+        setDirHistory(pushed)
+      }
       setMenuState(null)
       setActionError('')
       setError('')
@@ -958,6 +1020,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       setResultsEvicted(false)
       setResultQueryKey('')
       setActiveIndex(0)
+      selectionAnchorIndexRef.current = null
       setVisibleLimit(LIST_RENDER_STEP)
       if (!nextDir || nextDir === '/' || isWindowsDriveRootPath(nextDir)) {
         setListRecursive(false)
@@ -980,6 +1043,17 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       inputRef.current?.focus({ preventScroll: true })
     },
     [closePreview, directory, previewOpen, recordRecentDir, rememberLastDir, searchMode]
+  )
+
+  const navigateDirectoryHistory = useCallback(
+    (delta: -1 | 1) => {
+      const stepped = stepDirectoryHistory(dirHistoryRef.current, delta)
+      if (!stepped) return
+      dirHistoryRef.current = stepped.state
+      setDirHistory(stepped.state)
+      applyDirectoryScope(stepped.target, false)
+    },
+    [applyDirectoryScope]
   )
 
   const openPathEditor = useCallback(
@@ -1462,12 +1536,233 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     })
   }, [])
 
+  const selectRange = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      if (items.length === 0) return
+      const start = Math.max(0, Math.min(fromIndex, toIndex))
+      const end = Math.min(items.length - 1, Math.max(fromIndex, toIndex))
+      const rangeItems = items.slice(start, end + 1)
+      setActionError('')
+      setCompareConfirm(null)
+      setSelectedEntries((prev) => {
+        const existing = new Set(prev.map((entry) => entry.path))
+        const additions = rangeItems.filter((entry) => !existing.has(entry.path))
+        return additions.length > 0 ? [...prev, ...additions] : prev
+      })
+    },
+    [items]
+  )
+
+  const allVisibleSelected = useMemo(
+    () => visibleItems.length > 0 && visibleItems.every((entry) => selectedPathSet.has(entry.path)),
+    [selectedPathSet, visibleItems]
+  )
+
+  const selectAllVisible = useCallback(() => {
+    if (visibleItems.length === 0) return
+    setActionError('')
+    setCompareConfirm(null)
+    setSelectedEntries((prev) => {
+      const existing = new Set(prev.map((entry) => entry.path))
+      const additions = visibleItems.filter((entry) => !existing.has(entry.path))
+      return additions.length > 0 ? [...prev, ...additions] : prev
+    })
+  }, [visibleItems])
+
+  const clearSelectedEntries = useCallback(() => {
+    setActionError('')
+    setSelectedEntries([])
+    setCompareConfirm(null)
+    setAttachConfirmEntries([])
+    attachRequestIdRef.current = null
+    selectionAnchorIndexRef.current = null
+  }, [])
+
   const exitMultiSelect = useCallback(() => {
     setMultiSelect(false)
     setSelectedEntries([])
     setCompareConfirm(null)
     setAttachConfirmEntries([])
+    attachRequestIdRef.current = null
+    selectionAnchorIndexRef.current = null
   }, [])
+
+  // Layered Escape: menu/settings -> preview -> path editor -> confirm bars -> multi-select -> non-empty query -> Sheet close
+  useEffect(() => {
+    if (!visible || shortcutOpen) return
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (event.isComposing || event.keyCode === 229) return
+      if (isConfirmDialogOpen() || isPageGuideTourOpen() || document.querySelector('[data-hotkey-recording="true"]')) return
+
+      if (menuState) {
+        event.preventDefault()
+        event.stopPropagation()
+        setMenuState(null)
+        return
+      }
+      if (settingsOpen) {
+        event.preventDefault()
+        event.stopPropagation()
+        setSettingsOpen(false)
+        settingsBtnRef.current?.focus({ preventScroll: true })
+        return
+      }
+      if (hasOpenPortalMenu()) return
+      if (previewOpen) {
+        event.preventDefault()
+        event.stopPropagation()
+        const focusInPreview = Boolean(previewDrawerRef.current?.contains(document.activeElement))
+        closePreview(focusInPreview)
+        return
+      }
+      if (pathEditorOpen) {
+        event.preventDefault()
+        event.stopPropagation()
+        closePathEditor(true)
+        return
+      }
+      if (compareConfirm) {
+        event.preventDefault()
+        event.stopPropagation()
+        setCompareConfirm(null)
+        return
+      }
+      if (attachConfirmEntries.length > 0) {
+        event.preventDefault()
+        event.stopPropagation()
+        setAttachConfirmEntries([])
+        attachRequestIdRef.current = null
+        return
+      }
+      if (multiSelect) {
+        event.preventDefault()
+        event.stopPropagation()
+        exitMultiSelect()
+        return
+      }
+      if (queryRef.current.length > 0) {
+        event.preventDefault()
+        event.stopPropagation()
+        changeQuery('')
+        inputRef.current?.focus({ preventScroll: true })
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [
+    attachConfirmEntries.length,
+    changeQuery,
+    closePathEditor,
+    closePreview,
+    compareConfirm,
+    exitMultiSelect,
+    menuState,
+    multiSelect,
+    pathEditorOpen,
+    previewOpen,
+    settingsOpen,
+    shortcutOpen,
+    visible
+  ])
+
+  // Pro keyboard shortcuts: path copy (Cmd/Ctrl+Shift+C), QuickLook toggle (Cmd/Ctrl+P), directory Back/Forward (Alt+Left/Right, Cmd+[/])
+  useEffect(() => {
+    if (!visible || shortcutOpen) return
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return
+      if (isConfirmDialogOpen() || isPageGuideTourOpen() || document.querySelector('[data-hotkey-recording="true"]')) return
+      if (pathEditorOpen || menuState || settingsOpen || hasOpenPortalMenu()) return
+
+      const mod = event.metaKey || event.ctrlKey
+      const keyLower = event.key.toLowerCase()
+
+      if (mod && event.shiftKey && !event.altKey && keyLower === 'c') {
+        if (multiSelect && selectedEntries.length > 0) {
+          event.preventDefault()
+          event.stopPropagation()
+          void copyText(
+            selectedEntries.map((entry) => entry.path).join('\n'),
+            `${selectedEntries.length} 条路径`
+          )
+          return
+        }
+        if (selected && !resultStale) {
+          event.preventDefault()
+          event.stopPropagation()
+          void copyText(selected.path, '路径')
+          return
+        }
+      }
+
+      if (mod && !event.shiftKey && !event.altKey && keyLower === 'p') {
+        event.preventDefault()
+        event.stopPropagation()
+        if (previewOpen) {
+          const focusInPreview = Boolean(previewDrawerRef.current?.contains(document.activeElement))
+          closePreview(focusInPreview)
+        } else if (!multiSelect && selected && !resultStale) {
+          void openPreview(selected)
+        }
+        return
+      }
+
+      const macBack =
+        isMac &&
+        event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        (event.key === '[' || event.code === 'BracketLeft')
+      const macForward =
+        isMac &&
+        event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        (event.key === ']' || event.code === 'BracketRight')
+      const altArrow = event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey
+      const allowAltNav = !(isMac && document.activeElement === inputRef.current && queryRef.current.length > 0)
+      const backShortcut = macBack || (altArrow && allowAltNav && event.key === 'ArrowLeft')
+      const forwardShortcut = macForward || (altArrow && allowAltNav && event.key === 'ArrowRight')
+
+      if (backShortcut) {
+        if (canGoBack) {
+          event.preventDefault()
+          event.stopPropagation()
+          navigateDirectoryHistory(-1)
+        }
+        return
+      }
+      if (forwardShortcut) {
+        if (canGoForward) {
+          event.preventDefault()
+          event.stopPropagation()
+          navigateDirectoryHistory(1)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    canGoBack,
+    canGoForward,
+    closePreview,
+    copyText,
+    isMac,
+    menuState,
+    multiSelect,
+    navigateDirectoryHistory,
+    openPreview,
+    pathEditorOpen,
+    previewOpen,
+    resultStale,
+    selected,
+    selectedEntries,
+    settingsOpen,
+    shortcutOpen,
+    visible
+  ])
 
   const openEntryMenu = useCallback(
     (entry: PathSearchMatch, anchorEl: HTMLElement | null, anchorPoint: { x: number; y: number } | null) => {
@@ -1514,12 +1809,6 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
 
   const handleQueryKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
-    if (event.key === 'Escape' && multiSelect) {
-      event.preventDefault()
-      event.stopPropagation()
-      exitMultiSelect()
-      return
-    }
     if (!selected || resultStale) return
     if (
       event.key === 'Tab' &&
@@ -1539,6 +1828,18 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       openEntryMenu(selected, rowEl ?? moreBtnRef.current, null)
       return
     }
+    if (
+      event.key === 'Enter' &&
+      !event.shiftKey &&
+      (event.metaKey || event.ctrlKey || event.altKey) &&
+      !compareConfirm &&
+      !pathEditorOpen
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) void runOpenAction(selected, 'reveal')
+      return
+    }
     if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.altKey) {
       event.preventDefault()
       if (!event.repeat) handleActivateEntry(selected)
@@ -1552,12 +1853,6 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
 
   const handleRowKeyDown = (event: KeyboardEvent<HTMLElement>, item: PathSearchMatch, index: number) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
-    if (event.key === 'Escape' && multiSelect) {
-      event.preventDefault()
-      event.stopPropagation()
-      exitMultiSelect()
-      return
-    }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       const step = event.key === 'ArrowDown' ? 1 : -1
@@ -1577,10 +1872,11 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     if (event.key === ' ') {
       if (multiSelect) {
         event.preventDefault()
+        selectionAnchorIndexRef.current = index
         toggleSelection(item)
         return
       }
-      if (!resultStale && getSearchPreviewKind(item)) {
+      if (!resultStale && (previewOpen || getSearchPreviewKind(item))) {
         event.preventDefault()
         if (previewOpen && previewEntry?.path === item.path) closePreview(true)
         else void openPreview(item)
@@ -1590,6 +1886,18 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {
       event.preventDefault()
       openEntryMenu(item, event.currentTarget, null)
+      return
+    }
+    if (
+      event.key === 'Enter' &&
+      !event.shiftKey &&
+      (event.metaKey || event.ctrlKey || event.altKey) &&
+      !resultStale &&
+      !compareConfirm
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) void runOpenAction(item, 'reveal')
       return
     }
     if (event.key === 'Enter' && !event.repeat && !resultStale) {
@@ -1618,6 +1926,12 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
 
   const previewSmartTool = resolveSearchEntryToolHandoff(previewEntry ?? undefined)
   const previewOcrImage = Boolean(previewEntry && previewEntry.kind === 'file' && isOcrImagePath(previewEntry.path))
+  const previewKind = getSearchPreviewKind(previewEntry ?? undefined)
+  const previewActionMeta = useMemo(
+    () => (previewEntry ? describeSearchEntryActions(previewEntry, isMac) : null),
+    [previewEntry, isMac]
+  )
+  const isRenderedBrowseDirPinned = isDirPinned(renderedBrowseDir)
   const isQuickScopePath = useCallback(
     (dirPath: string | null) => Boolean(dirPath && quickScopes.some((s) => isSameSearchPath(s.path, dirPath))),
     [quickScopes]
@@ -1936,31 +2250,48 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                 <span className="truncate">{shortDirLabel(directory)}</span>
                 <IconButton
                   size="xs"
-                  label={pinnedDirs.includes(directory) ? '取消固定目录' : '固定常用目录'}
-                  active={pinnedDirs.includes(directory)}
+                  label={isDirPinned(directory) ? '取消固定目录' : '固定常用目录'}
+                  active={isDirPinned(directory)}
                   onClick={() => togglePinDir(directory)}
                 >
-                  <Pin size={11} strokeWidth={2} className={pinnedDirs.includes(directory) ? 'fill-current' : ''} />
+                  <Pin size={11} strokeWidth={2} className={isDirPinned(directory) ? 'fill-current' : ''} />
                 </IconButton>
                 <IconButton
                   size="xs"
                   label="清除目录范围"
-                  onClick={() => applyDirectoryScope(null, false)}
+                  onClick={() => applyDirectoryScope(null, true)}
                 >
                   <X size={11} strokeWidth={2} />
                 </IconButton>
               </span>
             )}
-            {previousDirectory !== undefined && (
-              <Button
-                size="xs"
-                variant="plain"
-                icon={<RotateCcw size={12} strokeWidth={1.75} />}
-                onClick={() => applyDirectoryScope(previousDirectory, false)}
-                title={previousDirectory ? `恢复到 ${previousDirectory}` : '恢复全系统'}
-              >
-                恢复
-              </Button>
+            {!activeBrowseDir && (canGoBack || canGoForward) && (
+              <span className="inline-flex shrink-0 items-center gap-0.5">
+                <IconButton
+                  size="xs"
+                  label={
+                    prevHistoryDir !== undefined
+                      ? `后退到 ${prevHistoryDir ? shortDirLabel(prevHistoryDir) : '全系统'} (${isMac ? '⌘[' : 'Alt+←'})`
+                      : `后退 (${isMac ? '⌘[' : 'Alt+←'})`
+                  }
+                  disabled={!canGoBack}
+                  onClick={() => navigateDirectoryHistory(-1)}
+                >
+                  <ArrowLeft size={13} strokeWidth={1.75} />
+                </IconButton>
+                <IconButton
+                  size="xs"
+                  label={
+                    nextHistoryDir !== undefined
+                      ? `前进到 ${nextHistoryDir ? shortDirLabel(nextHistoryDir) : '全系统'} (${isMac ? '⌘]' : 'Alt+→'})`
+                      : `前进 (${isMac ? '⌘]' : 'Alt+→'})`
+                  }
+                  disabled={!canGoForward}
+                  onClick={() => navigateDirectoryHistory(1)}
+                >
+                  <ArrowRight size={13} strokeWidth={1.75} />
+                </IconButton>
+              </span>
             )}
           </div>
 
@@ -1982,6 +2313,30 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
           {renderedBrowseDir && (
             <div className="border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 px-3 py-1 flex items-center justify-between gap-2 min-h-[34px]">
               <div className="flex items-center gap-1 min-w-0 flex-1">
+                <IconButton
+                  size="xs"
+                  label={
+                    prevHistoryDir !== undefined
+                      ? `后退到 ${prevHistoryDir ? shortDirLabel(prevHistoryDir) : '全系统'} (${isMac ? '⌘[' : 'Alt+←'})`
+                      : `后退 (${isMac ? '⌘[' : 'Alt+←'})`
+                  }
+                  disabled={!canGoBack}
+                  onClick={() => navigateDirectoryHistory(-1)}
+                >
+                  <ArrowLeft size={13} strokeWidth={1.75} />
+                </IconButton>
+                <IconButton
+                  size="xs"
+                  label={
+                    nextHistoryDir !== undefined
+                      ? `前进到 ${nextHistoryDir ? shortDirLabel(nextHistoryDir) : '全系统'} (${isMac ? '⌘]' : 'Alt+→'})`
+                      : `前进 (${isMac ? '⌘]' : 'Alt+→'})`
+                  }
+                  disabled={!canGoForward}
+                  onClick={() => navigateDirectoryHistory(1)}
+                >
+                  <ArrowRight size={13} strokeWidth={1.75} />
+                </IconButton>
                 <IconButton
                   size="xs"
                   label={renderedParentDir ? `返回上级目录 (${isMac ? '⌘↑' : 'Alt+↑'})` : '已在根目录'}
@@ -2089,6 +2444,14 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                 )}
                 <IconButton
                   size="xs"
+                  label={isRenderedBrowseDirPinned ? '取消固定此目录' : '固定为常用目录'}
+                  active={isRenderedBrowseDirPinned}
+                  onClick={() => togglePinDir(renderedBrowseDir)}
+                >
+                  <Pin size={12} strokeWidth={1.75} className={isRenderedBrowseDirPinned ? 'fill-current' : ''} />
+                </IconButton>
+                <IconButton
+                  size="xs"
                   label={isMac ? '在 Finder 中打开当前目录' : '在资源管理器中打开当前目录'}
                   onClick={() =>
                     void runOpenAction(
@@ -2135,7 +2498,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                 showLoading && items.length > 0 ? 'opacity-50 pointer-events-none' : 'opacity-100'
               }`}
             >
-              <div key={resultSurfaceKey} className="mv-note-enter">
+              <div key={resultSurfaceKey} className="mv-fade-in">
                 {visibleItems.map((item, index) => {
               const isFile = item.kind === 'file'
               const isNormalFolder = item.kind === 'folder' && !isMacPackagePath(item.path, isMac)
@@ -2170,7 +2533,17 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                   }`}
                   onFocus={() => setActiveIndex(index)}
                   onClick={(event) => {
+                    if (event.shiftKey) {
+                      event.preventDefault()
+                      const anchor = selectionAnchorIndexRef.current ?? activeIndex
+                      if (selectionAnchorIndexRef.current === null) selectionAnchorIndexRef.current = anchor
+                      if (!multiSelect) setMultiSelect(true)
+                      selectRange(anchor, index)
+                      setActiveIndex(index)
+                      return
+                    }
                     setActiveIndex(index)
+                    selectionAnchorIndexRef.current = index
                     if (event.metaKey || event.ctrlKey) {
                       if (!multiSelect) setMultiSelect(true)
                       toggleSelection(item)
@@ -2191,7 +2564,10 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                       <Checkbox
                         aria-label={`勾选 ${item.name}`}
                         checked={checked}
-                        onChange={() => toggleSelection(item)}
+                        onChange={() => {
+                          selectionAnchorIndexRef.current = index
+                          toggleSelection(item)
+                        }}
                       />
                     </span>
                   )}
@@ -2224,32 +2600,54 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                       </span>
                     )}
                   </span>
-                  {!multiSelect && isNormalFolder && (
-                    <IconButton
-                      size="xs"
-                      label="进入目录并列出文件"
-                      className="shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        navigateBrowseDirectory(item.path)
-                      }}
-                    >
-                      <ChevronRight size={14} strokeWidth={1.75} />
-                    </IconButton>
-                  )}
-                  {!multiSelect && getSearchPreviewKind(item) && (
-                    <IconButton
-                      size="xs"
-                      label="快速预览 (空格)"
-                      className="shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setActiveIndex(index)
-                        void openPreview(item)
-                      }}
-                    >
-                      <Eye size={13} strokeWidth={1.75} />
-                    </IconButton>
+                  {!multiSelect && (
+                    <span className="hidden group-hover:flex group-focus-within:flex shrink-0 items-center gap-0.5 mv-fade-in">
+                      {isNormalFolder && (
+                        <IconButton
+                          size="xs"
+                          label="进入目录并列出文件"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            navigateBrowseDirectory(item.path)
+                          }}
+                        >
+                          <ChevronRight size={14} strokeWidth={1.75} />
+                        </IconButton>
+                      )}
+                      {getSearchPreviewKind(item) && (
+                        <IconButton
+                          size="xs"
+                          label="快速预览 (空格)"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setActiveIndex(index)
+                            void openPreview(item)
+                          }}
+                        >
+                          <Eye size={13} strokeWidth={1.75} />
+                        </IconButton>
+                      )}
+                      <IconButton
+                        size="xs"
+                        label={isMac ? '在 Finder 中定位' : '在资源管理器中定位'}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void runOpenAction(item, 'reveal')
+                        }}
+                      >
+                        <FolderSearch size={13} strokeWidth={1.75} />
+                      </IconButton>
+                      <IconButton
+                        size="xs"
+                        label="复制路径"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void copyText(item.path, '路径')
+                        }}
+                      >
+                        <Copy size={13} strokeWidth={1.75} />
+                      </IconButton>
+                    </span>
                   )}
                 </div>
               )
@@ -2418,18 +2816,30 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           {searchHistory.map((item) => (
-                            <Button
+                            <span
                               key={item}
-                              size="xs"
-                              variant="secondary"
-                              className="max-w-[220px]"
-                              onClick={() => {
-                                changeQuery(item)
-                                inputRef.current?.focus({ preventScroll: true })
-                              }}
+                              className="group inline-flex max-w-[240px] items-center rounded-md border border-separator/80 bg-subtle/60 hover:bg-subtle px-0.5 transition-colors"
                             >
-                              <span className="truncate">{item}</span>
-                            </Button>
+                              <Button
+                                size="xs"
+                                variant="plain"
+                                className="min-w-0 max-w-[204px] px-1.5 text-caption text-primary"
+                                onClick={() => {
+                                  changeQuery(item)
+                                  inputRef.current?.focus({ preventScroll: true })
+                                }}
+                              >
+                                <span className="truncate">{item}</span>
+                              </Button>
+                              <IconButton
+                                size="xs"
+                                label={`移除历史「${item}」`}
+                                className="shrink-0 opacity-60 hover:opacity-100 transition-opacity"
+                                onClick={() => removeHistoryQuery(item)}
+                              >
+                                <X size={11} strokeWidth={2} />
+                              </IconButton>
+                            </span>
                           ))}
                         </div>
                       </div>
@@ -2520,166 +2930,271 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
           </div>
 
           {previewOpen && previewEntry && (
-            <div className="w-[46%] min-w-[240px] max-w-[440px] shrink-0 border-l border-separator bg-list/40 dark:bg-sidebar/30 flex flex-col overflow-hidden">
+            <div
+              ref={previewDrawerRef}
+              className="w-[46%] min-w-[240px] max-w-[440px] shrink-0 border-l border-separator bg-list/40 dark:bg-sidebar/30 flex flex-col overflow-hidden mv-fade-in"
+            >
               <div className="h-9 shrink-0 px-3 border-b border-separator/70 flex items-center justify-between gap-1.5 text-caption">
                 <span className="font-semibold text-primary truncate" title={previewEntry.path}>
                   预览 · {previewEntry.name}
                 </span>
                 <div className="flex shrink-0 items-center gap-0.5">
-                  {previewData?.kind === 'text' && (
-                    <IconButton
-                      size="xs"
-                      label={previewCopied ? '已复制预览内容' : '复制预览内容'}
-                      onClick={() => {
-                        void copyTextToClipboard(previewData.text).then((ok) => {
-                          if (!ok) {
-                            tool.onToast('复制预览内容失败', 'error')
-                            return
-                          }
-                          setPreviewCopied(true)
-                          if (previewCopyTimerRef.current !== null) window.clearTimeout(previewCopyTimerRef.current)
-                          previewCopyTimerRef.current = window.setTimeout(() => setPreviewCopied(false), 1400)
-                        })
-                      }}
-                    >
-                      {previewCopied ? (
-                        <Check size={13} strokeWidth={2} className="text-success" />
-                      ) : (
-                        <Copy size={13} strokeWidth={1.75} />
-                      )}
-                    </IconButton>
-                  )}
+                  <IconButton
+                    size="xs"
+                    label={
+                      previewActionMeta?.canOpenFile
+                        ? '打开文件'
+                        : previewActionMeta?.isNormalFolder
+                          ? '打开目录'
+                          : '不支持直接打开此项目'
+                    }
+                    disabled={!previewActionMeta?.canOpenFile && !previewActionMeta?.isNormalFolder}
+                    onClick={() => void runOpenAction(previewEntry, 'open')}
+                  >
+                    <ExternalLink size={13} strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton
+                    size="xs"
+                    label={previewActionMeta?.revealLabel ?? '定位'}
+                    onClick={() => void runOpenAction(previewEntry, 'reveal')}
+                  >
+                    <FolderSearch size={13} strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton
+                    size="xs"
+                    label={`复制路径 (${isMac ? '⌘⇧C' : 'Ctrl+Shift+C'})`}
+                    onClick={() => void copyText(previewEntry.path, '路径')}
+                  >
+                    <Copy size={13} strokeWidth={1.75} />
+                  </IconButton>
                   <IconButton size="xs" label="关闭预览 (Esc)" onClick={() => closePreview(true)}>
                     <X size={14} strokeWidth={1.75} />
                   </IconButton>
                 </div>
               </div>
-              <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll p-3">
-                {previewLoading ? (
-                  <div className="h-full flex items-center justify-center text-caption text-secondary">
-                    正在读取预览…
-                  </div>
-                ) : previewError ? (
-                  <div className="space-y-2 text-caption text-secondary">
-                    <p role="alert" className="text-danger">{previewError}</p>
-                    <div className="flex items-center gap-1.5">
-                      <Button size="xs" variant="secondary" onClick={() => void runOpenAction(previewEntry, 'reveal')}>
-                        定位
-                      </Button>
-                      <Button size="xs" variant="primary" onClick={() => void runOpenAction(previewEntry, 'open')}>
-                        打开文件
-                      </Button>
-                    </div>
-                  </div>
-                ) : previewData?.kind === 'image' ? (
-                  <div className="space-y-2">
-                    <div className="rounded-lg border border-separator/70 bg-window p-1.5 flex items-center justify-center">
-                      <img
-                        src={previewData.dataUrl}
-                        alt={previewData.name}
-                        className="max-w-full max-h-[300px] object-contain rounded-sm"
-                      />
-                    </div>
-                    <div className="text-caption text-tertiary tabular-nums">
-                      {previewData.width > 0 ? `${previewData.width} × ${previewData.height} · ` : ''}
-                      {formatByteCount(previewData.bytes)}
-                      {previewData.truncated ? '（已缩放缩略图）' : ''}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {previewOcrImage && (
-                        <Button
-                          size="xs"
-                          variant="primary"
-                          icon={<ScanText size={13} strokeWidth={1.75} />}
-                          onClick={() => void handleSendImageToOcr(previewEntry)}
-                        >
-                          {pluginButtonLabel(OCR_PLUGIN_ID, 'OCR', '识别文字')}
-                        </Button>
-                      )}
-                      <Button size="xs" variant="secondary" onClick={() => void runOpenAction(previewEntry, 'open')}>
-                        打开文件
-                      </Button>
-                    </div>
-                  </div>
-                ) : previewData?.kind === 'text' ? (
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-caption text-tertiary tabular-nums">
-                      <span>
-                        {formatByteCount(previewData.bytes)}
-                        {previewData.truncated ? ' · 片段预览' : ''}
-                        {previewData.focusLine ? ` · 命中第 ${previewData.focusLine} 行` : ''}
+              <div className="relative flex-1 min-h-0 overflow-hidden">
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-x-0 top-0 z-10 h-[2px] overflow-hidden bg-separator/50 transition-opacity duration-150 ${
+                    showPreviewLoading ? 'opacity-100' : 'opacity-0'
+                  }`}
+                >
+                  {showPreviewLoading && <div className="h-full rounded-full bg-accent mv-progress-indeterminate" />}
+                </div>
+                <div className="h-full overflow-auto mv-thin-scroll p-3">
+                  {!previewKind ? (
+                    <div className="h-full flex flex-col items-center justify-center gap-2.5 px-4 text-center text-caption text-tertiary mv-fade-in">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-subtle/70">
+                        {renderEntryIcon(previewEntry)}
                       </span>
-                      <div className="flex items-center gap-1">
-                        {previewSmartTool && (
+                      <div className="max-w-full space-y-1">
+                        <div className="truncate text-footnote font-medium text-primary" title={previewEntry.path}>
+                          {previewEntry.name}
+                        </div>
+                        <div>
+                          {previewEntry.kind === 'folder'
+                            ? '文件夹不支持直接预览'
+                            : '此文件类型暂不支持快速预览'}
+                        </div>
+                        {(typeof previewEntry.sizeBytes === 'number' || typeof previewEntry.mtimeMs === 'number') && (
+                          <div className="tabular-nums text-tertiary">
+                            {typeof previewEntry.sizeBytes === 'number' ? formatByteCount(previewEntry.sizeBytes) : ''}
+                            {typeof previewEntry.sizeBytes === 'number' && typeof previewEntry.mtimeMs === 'number'
+                              ? ' · '
+                              : ''}
+                            {typeof previewEntry.mtimeMs === 'number' ? formatRelativeTime(previewEntry.mtimeMs) : ''}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+                        {previewActionMeta?.isNormalFolder && (
+                          <Button
+                            size="xs"
+                            variant="primary"
+                            onClick={() => navigateBrowseDirectory(previewEntry.path)}
+                          >
+                            进入目录
+                          </Button>
+                        )}
+                        {(previewActionMeta?.canOpenFile || previewActionMeta?.isNormalFolder) && (
                           <Button
                             size="xs"
                             variant="secondary"
-                            icon={<Wrench size={12} strokeWidth={1.75} />}
-                            onClick={() => void handleOpenInSmartTool(previewEntry, previewSmartTool)}
+                            onClick={() => void runOpenAction(previewEntry, 'open')}
                           >
-                            {previewSmartTool.pluginName}
+                            {previewActionMeta.isNormalFolder ? '打开目录' : '打开文件'}
                           </Button>
                         )}
                         <Button
                           size="xs"
                           variant="secondary"
-                          icon={<Sparkles size={12} strokeWidth={1.75} />}
-                          disabled={!previewData.text.trim()}
-                          onClick={() =>
-                            void sendWorkbenchTextToAi({
-                              sourcePluginId: tool.pluginId,
-                              sourceLabel: `文件片段 · ${previewEntry.name}`,
-                              localSourceDetail: previewEntry.name,
-                              taskPreset: 'file-analyze',
-                              instruction:
-                                '请总结下方文件内容的核心要点、关键逻辑或潜在问题，给出简明结论。',
-                              itemLabel: previewEntry.name,
-                              text: previewData.text,
-                              onToast: tool.onToast
-                            })
-                          }
+                          onClick={() => void runOpenAction(previewEntry, 'reveal')}
                         >
-                          问 AI
-                        </Button>
-                        <Button
-                          size="xs"
-                          variant="plain"
-                          icon={<Terminal size={12} strokeWidth={1.75} />}
-                          onClick={() => void openInTerminal(previewEntry)}
-                        >
-                          终端
+                          定位
                         </Button>
                       </div>
                     </div>
-                    {previewData.focusLine ? (
-                      <div className="rounded-lg border border-separator/70 bg-window font-mono text-caption text-primary select-text overflow-x-auto">
-                        {(previewData.text || '').split('\n').map((line, i) => {
-                          const lineNo = (previewData.startLine ?? 1) + i
-                          const isHit = lineNo === previewData.focusLine
-                          return (
-                            <div
-                              key={lineNo}
-                              className={`flex gap-2 px-2 py-0.5 leading-relaxed ${
-                                isHit ? 'bg-accent-soft/80 text-primary font-medium' : ''
-                              }`}
-                            >
-                              <span className="w-8 shrink-0 select-none text-right text-tertiary tabular-nums">
-                                {lineNo}
-                              </span>
-                              <span className="whitespace-pre-wrap break-words min-w-0 flex-1">
-                                {isHit ? highlightMatchText(line, parsedAdv.highlightTerms) : line || ' '}
-                              </span>
-                            </div>
-                          )
-                        })}
+                  ) : previewError && !previewLoading ? (
+                    <div className="space-y-2 text-caption text-secondary mv-fade-in">
+                      <p role="alert" className="text-danger">{previewError}</p>
+                      <div className="flex items-center gap-1.5">
+                        <Button size="xs" variant="secondary" onClick={() => void runOpenAction(previewEntry, 'reveal')}>
+                          定位
+                        </Button>
+                        <Button size="xs" variant="primary" onClick={() => void runOpenAction(previewEntry, 'open')}>
+                          打开文件
+                        </Button>
                       </div>
-                    ) : (
-                      <pre className="p-2.5 rounded-lg border border-separator/70 bg-window font-mono text-caption text-primary whitespace-pre-wrap break-words select-text leading-relaxed">
-                        {previewData.text || '（文件内容为空）'}
-                      </pre>
-                    )}
-                  </div>
-                ) : null}
+                    </div>
+                  ) : !previewData && previewLoading ? (
+                    showPreviewLoading ? (
+                      <div className="h-full flex items-center justify-center gap-2 text-caption text-secondary mv-fade-in">
+                        <Loader2 size={13} strokeWidth={2} className="animate-spin text-accent" aria-hidden="true" />
+                        <span>正在读取预览…</span>
+                      </div>
+                    ) : null
+                  ) : previewData ? (
+                    <div
+                      className={`transition-opacity duration-150 ${
+                        previewLoading ? 'opacity-55 pointer-events-none' : 'opacity-100'
+                      }`}
+                    >
+                      {previewData.kind === 'image' ? (
+                        <div className="space-y-2">
+                          <div className="rounded-lg border border-separator/70 bg-window p-1.5 flex items-center justify-center">
+                            <img
+                              src={previewData.dataUrl}
+                              alt={previewData.name}
+                              className="max-w-full max-h-[300px] object-contain rounded-sm"
+                            />
+                          </div>
+                          <div className="text-caption text-tertiary tabular-nums">
+                            {previewData.width > 0 ? `${previewData.width} × ${previewData.height} · ` : ''}
+                            {formatByteCount(previewData.bytes)}
+                            {previewData.truncated ? '（已缩放缩略图）' : ''}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {previewOcrImage && (
+                              <Button
+                                size="xs"
+                                variant="primary"
+                                icon={<ScanText size={13} strokeWidth={1.75} />}
+                                onClick={() => void handleSendImageToOcr(previewEntry)}
+                              >
+                                {pluginButtonLabel(OCR_PLUGIN_ID, 'OCR', '识别文字')}
+                              </Button>
+                            )}
+                            <Button size="xs" variant="secondary" onClick={() => void runOpenAction(previewEntry, 'open')}>
+                              打开文件
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 text-caption text-tertiary tabular-nums">
+                            <span>
+                              {formatByteCount(previewData.bytes)}
+                              {previewData.truncated ? ' · 片段预览' : ''}
+                              {previewData.focusLine ? ` · 命中第 ${previewData.focusLine} 行` : ''}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <Button
+                                size="xs"
+                                variant="plain"
+                                icon={
+                                  previewCopied ? (
+                                    <Check size={12} strokeWidth={2} className="text-success" />
+                                  ) : (
+                                    <Copy size={12} strokeWidth={1.75} />
+                                  )
+                                }
+                                onClick={() => {
+                                  void copyTextToClipboard(previewData.text).then((ok) => {
+                                    if (!ok) {
+                                      tool.onToast('复制预览内容失败', 'error')
+                                      return
+                                    }
+                                    setPreviewCopied(true)
+                                    if (previewCopyTimerRef.current !== null) window.clearTimeout(previewCopyTimerRef.current)
+                                    previewCopyTimerRef.current = window.setTimeout(() => setPreviewCopied(false), 1400)
+                                  })
+                                }}
+                              >
+                                {previewCopied ? '已复制' : '复制内容'}
+                              </Button>
+                              {previewSmartTool && (
+                                <Button
+                                  size="xs"
+                                  variant="secondary"
+                                  icon={<Wrench size={12} strokeWidth={1.75} />}
+                                  onClick={() => void handleOpenInSmartTool(previewEntry, previewSmartTool)}
+                                >
+                                  {previewSmartTool.pluginName}
+                                </Button>
+                              )}
+                              <Button
+                                size="xs"
+                                variant="secondary"
+                                icon={<Sparkles size={12} strokeWidth={1.75} />}
+                                disabled={!previewData.text.trim()}
+                                onClick={() =>
+                                  void sendWorkbenchTextToAi({
+                                    sourcePluginId: tool.pluginId,
+                                    sourceLabel: `文件片段 · ${previewEntry.name}`,
+                                    localSourceDetail: previewEntry.name,
+                                    taskPreset: 'file-analyze',
+                                    instruction:
+                                      '请总结下方文件内容的核心要点、关键逻辑或潜在问题，给出简明结论。',
+                                    itemLabel: previewEntry.name,
+                                    text: previewData.text,
+                                    onToast: tool.onToast
+                                  })
+                                }
+                              >
+                                问 AI
+                              </Button>
+                              <Button
+                                size="xs"
+                                variant="plain"
+                                icon={<Terminal size={12} strokeWidth={1.75} />}
+                                onClick={() => void openInTerminal(previewEntry)}
+                              >
+                                终端
+                              </Button>
+                            </div>
+                          </div>
+                          {previewData.focusLine ? (
+                            <div className="rounded-lg border border-separator/70 bg-window font-mono text-caption text-primary select-text overflow-x-auto">
+                              {(previewData.text || '').split('\n').map((line, i) => {
+                                const lineNo = (previewData.startLine ?? 1) + i
+                                const isHit = lineNo === previewData.focusLine
+                                return (
+                                  <div
+                                    key={lineNo}
+                                    className={`flex gap-2 px-2 py-0.5 leading-relaxed ${
+                                      isHit ? 'bg-accent-soft/80 text-primary font-medium' : ''
+                                    }`}
+                                  >
+                                    <span className="w-8 shrink-0 select-none text-right text-tertiary tabular-nums">
+                                      {lineNo}
+                                    </span>
+                                    <span className="whitespace-pre-wrap break-words min-w-0 flex-1">
+                                      {isHit ? highlightMatchText(line, parsedAdv.highlightTerms) : line || ' '}
+                                    </span>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          ) : (
+                            <pre className="p-2.5 rounded-lg border border-separator/70 bg-window font-mono text-caption text-primary whitespace-pre-wrap break-words select-text leading-relaxed">
+                              {previewData.text || '（文件内容为空）'}
+                            </pre>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
               </div>
             </div>
           )}
@@ -2687,7 +3202,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
 
         {/* Attachment Insert Confirmation Strip (Single OR Batch) */}
         {attachConfirmEntries.length > 0 && (
-          <div className="shrink-0 border-t border-separator bg-list/60 dark:bg-sidebar/50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-caption">
+          <div className="shrink-0 border-t border-separator bg-list/60 dark:bg-sidebar/50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-caption mv-fade-in">
             <div className="min-w-0 space-y-0.5">
               <div className="font-semibold text-primary truncate">
                 {attachConfirmEntries.length === 1
@@ -2732,7 +3247,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
 
         {/* Left/Right Version Confirmation Bar (Document Diff OR Data Compare) */}
         {compareConfirm && (
-          <div className="shrink-0 border-t border-separator bg-list/60 dark:bg-sidebar/50 px-3.5 py-2.5 space-y-2">
+          <div className="shrink-0 border-t border-separator bg-list/60 dark:bg-sidebar/50 px-3.5 py-2.5 space-y-2 mv-fade-in">
             <div className="flex items-center justify-between gap-2 text-caption">
               <span className="font-semibold text-primary">
                 {compareConfirm.targetKind === 'document-diff'
@@ -2818,7 +3333,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
             )}
             {multiSelect ? (
               <span>
-                已选 {selectedEntries.length} 项 · 空格勾选 · Esc 退出
+                已选 {selectedEntries.length} 项 · 空格勾选 · Shift 连选 · Esc 退出
               </span>
             ) : selected ? (
               <span>
@@ -2836,6 +3351,19 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             {multiSelect ? (
               <>
+                <Button
+                  size="sm"
+                  variant="plain"
+                  disabled={visibleItems.length === 0 || allVisibleSelected}
+                  onClick={selectAllVisible}
+                >
+                  全选当前
+                </Button>
+                {selectedEntries.length > 0 && (
+                  <Button size="sm" variant="plain" onClick={clearSelectedEntries}>
+                    清空已选
+                  </Button>
+                )}
                 <Button size="sm" variant="secondary" onClick={exitMultiSelect}>
                   退出多选
                 </Button>

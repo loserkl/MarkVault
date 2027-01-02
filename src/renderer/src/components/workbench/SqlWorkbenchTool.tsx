@@ -734,6 +734,7 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
     <WorkbenchLayout
       {...tool}
       flush
+      preventEscInEditable
       title="SQL 工作台"
       subtitle="格式化、MyBatis 参数替换与批量 DML 生成"
       icon={<Database className="w-4 h-4 text-accent" strokeWidth={1.75} />}

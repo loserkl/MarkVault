@@ -439,7 +439,11 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       enterGuardRef.current.cancel()
       if (inPreview) inputRef.current?.focus()
       else if (query) clearInput()
-      else onClose()
+      else if (filter !== 'all') {
+        setFilter('all')
+        setActiveIndex(0)
+        inputRef.current?.focus()
+      } else onClose()
     } else if (mod && event.key === 'Backspace') {
       event.preventDefault()
       clearInput()

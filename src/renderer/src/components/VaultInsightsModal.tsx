@@ -14,7 +14,7 @@ import {
   TrendingUp
 } from 'lucide-react'
 import type { HeatmapDay, NoteTaskItem, VaultInsights } from '@shared/types'
-import { Button, EmptyState, SearchField, SegmentedControl, Sheet } from '../ui'
+import { Button, EmptyState, SearchField, SegmentedControl, Sheet, useDelayedLoading } from '../ui'
 
 export type InsightsTab = 'heatmap' | 'tasks'
 
@@ -51,6 +51,10 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
   const [includeDoneTasks, setIncludeDoneTasks] = useState(false)
   const [taskFilter, setTaskFilter] = useState('')
   const [loading, setLoading] = useState(() => open)
+  const showHeatmapLoading = useDelayedLoading(open && tab === 'heatmap' && loading && !insights)
+  const showTasksLoading = useDelayedLoading(
+    open && tab === 'tasks' && (!tasksLoaded || loading) && tasks.length === 0
+  )
 
   const insightsRef = useRef<VaultInsights | null>(insights)
   insightsRef.current = insights
@@ -192,12 +196,20 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
       }
     >
       <div className="flex-1 min-h-0 p-5 overflow-y-auto mv-thin-scroll bg-window">
-        <div key={tab} className="space-y-5">
+        <div key={tab} className="mv-fade-in space-y-5">
         {tab === 'heatmap' ? (
           !insights ? (
-            <div className="py-12 text-center text-footnote text-tertiary">
-              {loading ? '正在统计知识库数据…' : '暂无统计数据'}
-            </div>
+            loading ? (
+              showHeatmapLoading ? (
+                <div className="py-12 text-center text-footnote text-tertiary">
+                  正在统计知识库数据…
+                </div>
+              ) : null
+            ) : (
+              <div className="py-12 text-center text-footnote text-tertiary">
+                暂无统计数据
+              </div>
+            )
           ) : (
             <>
               {/* 4 Metric Stat Cards */}
@@ -363,7 +375,9 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
             </div>
 
             {(!tasksLoaded || loading) && tasks.length === 0 ? (
-              <div className="py-12 text-center text-footnote text-tertiary">正在汇总笔记待办…</div>
+              showTasksLoading ? (
+                <div className="py-12 text-center text-footnote text-tertiary">正在汇总笔记待办…</div>
+              ) : null
             ) : groupedTasks.length === 0 ? (
               <EmptyState
                 compact

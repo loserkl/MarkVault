@@ -586,6 +586,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
     <WorkbenchLayout
       {...tool}
       flush
+      preventEscInEditable
       title="数据比对"
       subtitle="按主键或行号比较数据，可导出差异报告和 SQL"
       icon={<GitCompareArrows className="w-4 h-4 text-accent" strokeWidth={1.75} />}
@@ -1005,7 +1006,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
 
       {/* Collapsible input panes */}
       {inputsOpen && (
-        <div className="h-[44%] min-h-[190px] shrink-0 border-b border-separator flex flex-col overflow-hidden">
+        <div className="mv-fade-in h-[44%] min-h-[190px] shrink-0 border-b border-separator flex flex-col overflow-hidden">
           {commonColumns.length > 1 && (
             <div className="shrink-0 px-3 py-1.5 border-b border-separator/60 bg-list/30 flex items-center gap-1 flex-wrap text-caption">
               <span className="text-tertiary mr-1">忽略字段（点击排除）:</span>
@@ -1213,7 +1214,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
         ) : filteredRows.length === 0 ? (
           <div className="py-12 text-center text-caption text-tertiary">当前筛选条件没有匹配记录</div>
         ) : viewMode === 'table' ? (
-          <table className="w-full border-collapse text-caption font-mono">
+          <table key="table" className="mv-fade-in w-full border-collapse text-caption font-mono">
             <thead data-custom-bg-solid="true" className="sticky top-0 bg-list border-b border-separator z-10">
               <tr>
                 <th className="px-2.5 py-1.5 text-left text-secondary font-semibold w-16 whitespace-nowrap">状态</th>
@@ -1264,7 +1265,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
             </tbody>
           </table>
         ) : (
-          <div className="space-y-2">
+          <div key="cards" className="mv-fade-in space-y-2">
             {filteredRows.length > resultRenderLimit && (
               <div className="rounded-lg border border-warning/30 bg-warning-soft/50 px-3 py-1.5 text-caption text-warning flex items-center justify-between gap-2">
                 <span>当前命中 {filteredRows.length.toLocaleString()} 条，已分批展示前 {resultRenderLimit.toLocaleString()} 条以保持流畅</span>

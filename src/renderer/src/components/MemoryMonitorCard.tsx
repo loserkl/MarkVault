@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import { ChevronDown, Power, RefreshCw } from 'lucide-react'
 import type { MemoryPolicy } from '@shared/types'
 import { useRunningWebTools } from '../hooks/useRunningWebTools'
-import { Button, DropdownSelect } from '../ui'
+import { Button, DropdownSelect, SatinCollapse, useDelayedLoading } from '../ui'
 import { formatBytes } from '../utils/format'
 
 interface MemoryMonitorCardProps {
@@ -31,6 +31,7 @@ export function MemoryMonitorCard({ active, onToast }: MemoryMonitorCardProps) {
   const [closingWebTools, setClosingWebTools] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [reading, setReading] = useState(false)
+  const showReading = useDelayedLoading(reading)
   const [workingSetBytes, setWorkingSetBytes] = useState<number | null>(null)
   const runningWebToolIds = useRunningWebTools(active)
 
@@ -158,27 +159,36 @@ export function MemoryMonitorCard({ active, onToast }: MemoryMonitorCardProps) {
         <p className="mt-2 text-caption text-tertiary leading-relaxed">
           「清理缓存」会同时结束后台空闲隐藏的插件窗口进程；后台保活的网页工具可在此统一关闭，或在工作台右键卡片单独结束。
         </p>
-        <div id={detailsId} hidden={!detailsOpen} className="mt-2 rounded-md bg-subtle px-3 py-2">
-          <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <div className="text-footnote font-medium text-primary" role="status">
-              进程工作集合计 <span className="ml-1 tabular-nums">
-                {reading ? '读取中…' : workingSetBytes === null ? '读取失败' : formatBytes(workingSetBytes)}
-              </span>
+        <SatinCollapse open={detailsOpen}>
+          <div id={detailsId} className="mt-2 rounded-md bg-subtle px-3 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <div className="text-footnote font-medium text-primary" role="status">
+                进程工作集合计{' '}
+                <span className="ml-1 tabular-nums">
+                  {reading
+                    ? showReading
+                      ? '读取中…'
+                      : '—'
+                    : workingSetBytes === null
+                      ? '读取失败'
+                      : formatBytes(workingSetBytes)}
+                </span>
+              </div>
+              <Button
+                variant="plain"
+                size="xs"
+                disabled={reading || cleaning}
+                icon={<RefreshCw size={12} strokeWidth={1.75} aria-hidden="true" />}
+                onClick={() => void readWorkingSet()}
+              >
+                刷新
+              </Button>
             </div>
-            <Button
-              variant="plain"
-              size="xs"
-              disabled={reading || cleaning}
-              icon={<RefreshCw size={12} strokeWidth={1.75} aria-hidden="true" />}
-              onClick={() => void readWorkingSet()}
-            >
-              刷新
-            </Button>
+            <p className="text-caption text-tertiary">
+              各进程的工作集相加，共享内存可能重复计入，读数可能与系统监视器不同。
+            </p>
           </div>
-          <p className="text-caption text-tertiary">
-            各进程的工作集相加，共享内存可能重复计入，读数可能与系统监视器不同。
-          </p>
-        </div>
+        </SatinCollapse>
       </div>
     </>
   )

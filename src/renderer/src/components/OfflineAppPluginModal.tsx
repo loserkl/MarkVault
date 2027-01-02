@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, Download, RotateCw, Sparkles } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
 import { useOfflineAppBridge, type OfflineSdkCapabilityConsentKind } from '../hooks/useOfflineAppBridge'
-import { Button, PluginSheet, useConfirm } from '../ui'
+import { Button, PluginSheet, useConfirm, useDelayedLoading } from '../ui'
 import { PluginIcon } from './PluginIcon'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 
@@ -48,6 +48,7 @@ export const OfflineAppPluginModal: React.FC<OfflineAppPluginModalProps> = ({
   const [hasHtml, setHasHtml] = useState<boolean>(true)
   const [loading, setLoading] = useState(true)
   const [reloadSeq, setReloadSeq] = useState(0)
+  const showLoading = useDelayedLoading(open && Boolean(plugin?.id) && loading && reloadSeq === 0)
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const lastLoadedSourceRef = useRef<{ pluginId: string; source: string } | null>(null)
   const initialThemeRef = useRef<'light' | 'dark'>('light')
@@ -194,7 +195,7 @@ export const OfflineAppPluginModal: React.FC<OfflineAppPluginModalProps> = ({
       <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
         {loading && reloadSeq === 0 ? (
           <div className="flex-1 flex items-center justify-center text-caption text-tertiary">
-            正在加载扩展…
+            {showLoading ? '正在加载扩展…' : null}
           </div>
         ) : !hasHtml ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">

@@ -11,7 +11,7 @@ import {
   WifiOff
 } from 'lucide-react'
 import type { CurrentWifiInfo, WifiPage, WifiPasswordResult } from '@shared/workbenchTypes'
-import { Button, IconButton, StandalonePluginContext } from '../../ui'
+import { Button, IconButton, StandalonePluginContext, useDelayedLoading } from '../../ui'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { wifiInstructions } from '../../utils/wifiViewer'
 import { WorkbenchLayout, type WorkbenchToolProps } from './WorkbenchLayout'
@@ -35,6 +35,9 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
   const [loadingSelectedPw, setLoadingSelectedPw] = useState(false)
   const [showSelectedPw, setShowSelectedPw] = useState(false)
   const [copiedSelected, setCopiedSelected] = useState(false)
+  const showChecking = useDelayedLoading(visible && checking)
+  const showLoadingPw = useDelayedLoading(visible && loadingPassword)
+  const showLoadingSelectedPw = useDelayedLoading(visible && loadingSelectedPw)
   const launching = useRef(false)
   const copiedTimer = useRef<number | null>(null)
   const selectedCopiedTimer = useRef<number | null>(null)
@@ -277,7 +280,7 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
             </div>
             <h4 className="text-headline font-semibold text-primary">
               <bdi className="select-text whitespace-pre-wrap break-all">
-                {view?.name ?? (checking ? '正在识别 Wi-Fi…' : '无法确认当前网络')}
+                {view?.name ?? (checking ? (showChecking ? '正在识别 Wi-Fi…' : '\u00A0') : '无法确认当前网络')}
               </bdi>
             </h4>
             {ssidHiddenByOs && (
@@ -289,7 +292,8 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
           <Button
             variant="secondary"
             size="sm"
-            loading={checking || loadingPassword}
+            disabled={checking || loadingPassword}
+            loading={showChecking || showLoadingPw}
             onClick={refresh}
             icon={<RefreshCw size={13} strokeWidth={1.75} />}
           >
@@ -311,9 +315,15 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
               </div>
 
               {loadingPassword ? (
-                <div className="rounded-xl border border-separator bg-subtle/50 px-4 py-5 text-center text-body text-secondary">
-                  正在读取本机保存的 Wi-Fi 密码…
-                </div>
+                showLoadingPw ? (
+                  <div className="rounded-xl border border-separator bg-subtle/50 px-4 py-5 text-center text-body text-secondary">
+                    正在读取本机保存的 Wi-Fi 密码…
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-transparent px-4 py-5 text-center text-body" aria-hidden="true">
+                    &nbsp;
+                  </div>
+                )
               ) : passwordState?.status === 'found' ? (
                 <div className="flex items-center gap-2 rounded-xl border border-separator-strong/90 bg-subtle/60 px-4 py-3.5">
                   <div className="min-w-0 flex-1 font-mono text-title font-semibold text-primary select-text break-all">
@@ -483,12 +493,17 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
               )}
             </div>
             {selectedProfile && (
-              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-separator bg-subtle/50 px-3 py-2">
+              <div
+                key={selectedProfile}
+                className="mv-fade-in flex flex-wrap items-center gap-2 rounded-lg border border-separator bg-subtle/50 px-3 py-2"
+              >
                 <span className="text-caption font-medium text-primary truncate max-w-[160px]">
                   {selectedProfile}
                 </span>
                 {loadingSelectedPw ? (
-                  <span className="text-caption text-secondary">读取中…</span>
+                  showLoadingSelectedPw ? (
+                    <span className="text-caption text-secondary">读取中…</span>
+                  ) : null
                 ) : selectedPw?.status === 'found' ? (
                   <>
                     <span className="min-w-0 flex-1 font-mono text-body font-semibold text-primary select-text break-all">

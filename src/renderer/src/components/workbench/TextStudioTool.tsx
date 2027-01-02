@@ -123,6 +123,7 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
     <WorkbenchLayout
       {...tool}
       flush
+      preventEscInEditable
       title="文本批处理"
       subtitle="多行去重、排序、命名转换、提取与批量替换"
       icon={<Wand2 className="w-4 h-4 text-accent" strokeWidth={1.75} />}

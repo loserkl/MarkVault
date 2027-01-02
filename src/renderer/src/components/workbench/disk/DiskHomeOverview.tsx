@@ -21,7 +21,7 @@ import {
   type DiskSizeMetric,
   type DiskVolumeInfo
 } from '@shared/diskAnalyzer'
-import { Button, IconButton } from '../../../ui'
+import { Button, IconButton, useDelayedLoading } from '../../../ui'
 import { formatRelativeTime } from '../../../utils/format'
 
 export interface RecentDiskScan {
@@ -85,6 +85,7 @@ export const DiskHomeOverview: React.FC<DiskHomeOverviewProps> = ({
   onClearRecent
 }) => {
   const [dragOver, setDragOver] = useState(false)
+  const showLoading = useDelayedLoading(loading)
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault()
@@ -178,7 +179,7 @@ export const DiskHomeOverview: React.FC<DiskHomeOverviewProps> = ({
           <Button
             size="sm"
             variant="secondary"
-            icon={<RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} strokeWidth={1.75} />}
+            icon={<RefreshCw className={`w-3.5 h-3.5 ${showLoading ? 'animate-spin' : ''}`} strokeWidth={1.75} />}
             onClick={onRefresh}
             disabled={loading}
           >
@@ -204,9 +205,17 @@ export const DiskHomeOverview: React.FC<DiskHomeOverviewProps> = ({
           </span>
         </div>
         {volumes.length === 0 ? (
-          <div className="rounded-xl border border-separator bg-elevated p-5 text-center text-caption text-tertiary">
-            {loading ? '正在读取磁盘卷信息…' : '未检测到可分析的本地磁盘卷，请点击右上角「选择任意目录…」'}
-          </div>
+          loading ? (
+            showLoading ? (
+              <div className="rounded-xl border border-separator bg-elevated p-5 text-center text-caption text-tertiary">
+                正在读取磁盘卷信息…
+              </div>
+            ) : null
+          ) : (
+            <div className="rounded-xl border border-separator bg-elevated p-5 text-center text-caption text-tertiary">
+              未检测到可分析的本地磁盘卷，请点击右上角「选择任意目录…」
+            </div>
+          )
         ) : (
           <div className="grid grid-cols-1 min-[720px]:grid-cols-2 min-[1060px]:grid-cols-3 gap-3">
             {volumes.map((vol) => {

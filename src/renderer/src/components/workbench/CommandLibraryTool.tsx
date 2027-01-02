@@ -22,15 +22,19 @@ import { formatCommandTemplateForNote } from '@shared/waveDBuiltinHelpers'
 import {
   Button,
   FilterChip,
+  hasOpenPortalMenu,
   IconButton,
   MenuItem,
   MenuSeparator,
   PortalMenu,
+  SatinCollapse,
   SearchField,
   SegmentedControl,
   TextField,
   useConfirm
 } from '../../ui'
+import { isConfirmDialogOpen } from '../../hooks/useHotkeys'
+import { isPageGuideTourOpen } from '../../ui/PageGuide'
 import { SplitPane } from './SplitPane'
 import {
   CodeBlockViewer,
@@ -460,30 +464,61 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
     saveDraft,
     selectCommand,
     copyCommand,
+    confirmDiscard,
     filtered,
     selectedId,
     selectedEntry,
-    paneMode
+    paneMode,
+    templatePreviewOpen
   })
   keyActionsRef.current = {
     saveDraft,
     selectCommand,
     copyCommand,
+    confirmDiscard,
     filtered,
     selectedId,
     selectedEntry,
-    paneMode
+    paneMode,
+    templatePreviewOpen
   }
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.keyCode === 229 ||
+        isConfirmDialogOpen() ||
+        hasOpenPortalMenu() ||
+        isPageGuideTourOpen()
+      ) {
+        return
+      }
       const cur = keyActionsRef.current
       const target = e.target as HTMLElement | null
+      if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (cur.templatePreviewOpen) {
+          e.preventDefault()
+          e.stopPropagation()
+          setTemplatePreviewOpen(false)
+          return
+        }
+        if (cur.paneMode === 'edit') {
+          e.preventDefault()
+          e.stopPropagation()
+          void cur.confirmDiscard().then((ok) => {
+            if (!ok) return
+            setDraft(cur.selectedEntry ?? EMPTY)
+            setPaneMode('run')
+          })
+          return
+        }
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e' && cur.selectedEntry) {
         e.preventDefault()
         if (cur.paneMode === 'edit') {
-          void confirmDiscard().then((ok) => {
+          void cur.confirmDiscard().then((ok) => {
             if (ok && cur.selectedEntry) {
               setDraft(cur.selectedEntry)
               setPaneMode('run')
@@ -519,8 +554,8 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
         cur.copyCommand(cur.selectedEntry)
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    document.addEventListener('keydown', onKeyDown, false)
+    return () => document.removeEventListener('keydown', onKeyDown, false)
   }, [])
 
   const leftList = (
@@ -612,7 +647,7 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
 
   const rightDetail =
     paneMode === 'edit' ? (
-      <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
+      <div key="edit" className="mv-fade-in flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
         <PaneHeader
           title={draft.id ? '编辑命令' : '新建命令'}
           badge={isDirty ? <span className="text-caption text-warning font-normal">未保存</span> : null}
@@ -712,7 +747,7 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
         <p>选择左侧命令以填充参数并一键复制</p>
       </div>
     ) : (
-      <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
+      <div key={selectedEntry.id} className="mv-fade-in flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
         <PaneHeader
           title={selectedEntry.title}
           badge={
@@ -796,43 +831,45 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
             <CodeBlockViewer code={resolvedCommand} language="bash" wrap showLineNumbers={false} className="max-h-56" />
           </div>
 
-          {templatePreviewOpen && (() => {
-            const tplMarkdown = formatCommandTemplateForNote({
-              title: selectedEntry.title,
-              category: selectedEntry.category,
-              description: selectedEntry.description,
-              templateContent: selectedEntry.content,
-              templateParams: activeParams
-            })
-            return (
-              <div className="rounded-xl border border-accent/30 bg-accent-soft/40 p-3 space-y-2 text-caption">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-primary">
-                    分享模板预览（保留参数槽位，不混入下方临时填值）
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <Button size="xs" variant="secondary" onClick={() => setTemplatePreviewOpen(false)}>
-                      取消
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="primary"
-                      disabled={!tool.hasActiveNote}
-                      onClick={() => {
-                        void tool.onInsertToNote(tplMarkdown)
-                        setTemplatePreviewOpen(false)
-                      }}
-                    >
-                      {tool.activeNoteTitle ? `插入《${tool.activeNoteTitle}》` : '插入笔记'}
-                    </Button>
+          <SatinCollapse open={templatePreviewOpen} unmountOnExit className="shrink-0">
+            {(() => {
+              const tplMarkdown = formatCommandTemplateForNote({
+                title: selectedEntry.title,
+                category: selectedEntry.category,
+                description: selectedEntry.description,
+                templateContent: selectedEntry.content,
+                templateParams: activeParams
+              })
+              return (
+                <div className="rounded-xl border border-accent/30 bg-accent-soft/40 p-3 space-y-2 text-caption">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-primary">
+                      分享模板预览（保留参数槽位，不混入下方临时填值）
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button size="xs" variant="secondary" onClick={() => setTemplatePreviewOpen(false)}>
+                        取消
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="primary"
+                        disabled={!tool.hasActiveNote}
+                        onClick={() => {
+                          void tool.onInsertToNote(tplMarkdown)
+                          setTemplatePreviewOpen(false)
+                        }}
+                      >
+                        {tool.activeNoteTitle ? `插入《${tool.activeNoteTitle}》` : '插入笔记'}
+                      </Button>
+                    </div>
                   </div>
+                  <pre className="max-h-36 overflow-auto mv-thin-scroll rounded-md border border-separator/70 bg-window p-2 font-mono text-caption text-primary whitespace-pre-wrap select-text">
+                    {tplMarkdown}
+                  </pre>
                 </div>
-                <pre className="max-h-36 overflow-auto mv-thin-scroll rounded-md border border-separator/70 bg-window p-2 font-mono text-caption text-primary whitespace-pre-wrap select-text">
-                  {tplMarkdown}
-                </pre>
-              </div>
-            )
-          })()}
+              )
+            })()}
+          </SatinCollapse>
 
           {/* Warp-style Live Parameter Inputs */}
           {activeParams.length > 0 && (

@@ -601,3 +601,39 @@ export function describeSearchEntryActions(
     revealLabel
   }
 }
+
+export interface DirectoryHistoryState {
+  entries: Array<string | null>
+  index: number
+}
+
+export const MAX_DIRECTORY_HISTORY = 30
+
+export function createDirectoryHistory(initialDir: string | null): DirectoryHistoryState {
+  return { entries: [initialDir], index: 0 }
+}
+
+export function pushDirectoryHistory(
+  state: DirectoryHistoryState,
+  nextDir: string | null,
+  maxSize = MAX_DIRECTORY_HISTORY
+): DirectoryHistoryState {
+  const current = state.entries[state.index]
+  if (isSameSearchPath(current, nextDir)) return state
+  const kept = state.entries.slice(0, state.index + 1)
+  kept.push(nextDir)
+  const bounded = kept.length > maxSize ? kept.slice(kept.length - maxSize) : kept
+  return { entries: bounded, index: bounded.length - 1 }
+}
+
+export function stepDirectoryHistory(
+  state: DirectoryHistoryState,
+  delta: -1 | 1
+): { state: DirectoryHistoryState; target: string | null } | null {
+  const nextIndex = state.index + delta
+  if (nextIndex < 0 || nextIndex >= state.entries.length) return null
+  return {
+    state: { entries: state.entries, index: nextIndex },
+    target: state.entries[nextIndex]
+  }
+}

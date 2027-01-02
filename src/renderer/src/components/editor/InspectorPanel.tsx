@@ -178,7 +178,7 @@ function NoteInfo({ open = true, note, folders, tags, onChangeFolder, onAddTag, 
   const percent = goal ? Math.min(100, Math.round(note.wordCount / goal * 100)) : 0
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto mv-thin-scroll p-3">
+    <div className="mv-fade-in min-h-0 flex-1 overflow-y-auto mv-thin-scroll p-3">
       <InfoRow label="创建时间">{formatDateTime(note.createdAt)}</InfoRow>
       <InfoRow label="修改时间"><Tooltip label={formatDateTime(note.updatedAt)}><span>{formatRelativeTime(note.updatedAt)}</span></Tooltip></InfoRow>
       <InfoRow label="设备">{note.updatedBy || '—'}</InfoRow>
@@ -266,21 +266,25 @@ export const InspectorPanel = memo(function InspectorPanel(props: InspectorProps
           options={[{ value: 'outline', label: '大纲' }, { value: 'links', label: '链接' }, { value: 'info', label: '信息' }, { value: 'ai', label: 'AI' }]} />
         <CloseButton size="xs" label="收起检查器" onClick={props.onClose} />
       </div>
-      {tab === 'outline' && <OutlinePanel embedded noteId={props.note?.id} wordCount={props.note?.wordCount || 0}
-        headings={props.headings} activeHeadingIndex={props.activeHeadingIndex}
-        canMoveSections={props.canMoveSections} onJumpHeading={props.onJumpHeading}
-        onMoveSection={props.onMoveSection}
-        onCopySectionContent={props.onCopySectionContent}
-        onCopySectionLink={props.onCopySectionLink}
-        onExtractSectionToNote={props.onExtractSectionToNote}
-        onNumberHeadings={props.onNumberHeadings} />}
+      {tab === 'outline' && (
+        <div className="mv-fade-in min-h-0 flex-1 flex flex-col overflow-hidden">
+          <OutlinePanel embedded noteId={props.note?.id} wordCount={props.note?.wordCount || 0}
+            headings={props.headings} activeHeadingIndex={props.activeHeadingIndex}
+            canMoveSections={props.canMoveSections} onJumpHeading={props.onJumpHeading}
+            onMoveSection={props.onMoveSection}
+            onCopySectionContent={props.onCopySectionContent}
+            onCopySectionLink={props.onCopySectionLink}
+            onExtractSectionToNote={props.onExtractSectionToNote}
+            onNumberHeadings={props.onNumberHeadings} />
+        </div>
+      )}
       {tab === 'links' && (
-        <div className="min-h-0 flex-1 overflow-y-auto mv-thin-scroll">
+        <div className="mv-fade-in min-h-0 flex-1 overflow-y-auto mv-thin-scroll">
           <LinkList {...props} />
           {props.relatedNotes && <div className="px-3 pb-3">{props.relatedNotes}</div>}
         </div>
       )}
-      {tab === 'info' && (props.note ? <NoteInfo {...props} note={props.note} key={props.note.id} /> : <EmptyState compact icon={<FileText size={28} strokeWidth={1.75} />} title="打开笔记查看信息" />)}
+      {tab === 'info' && (props.note ? <NoteInfo {...props} note={props.note} key={props.note.id} /> : <div className="mv-fade-in flex-1 flex flex-col justify-center"><EmptyState compact icon={<FileText size={28} strokeWidth={1.75} />} title="打开笔记查看信息" /></div>)}
       {props.ai && <div className={`min-h-0 flex-1 ${tab === 'ai' ? 'flex flex-col' : 'hidden'}`}>{props.ai}</div>}
     </aside>
   )

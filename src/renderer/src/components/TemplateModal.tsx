@@ -456,8 +456,8 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
       {/* 2-Pane Showcase: Template Cards Grid + Live Markdown Preview */}
       <div className="flex flex-1 min-h-0 flex-col md:flex-row bg-window overflow-hidden">
         <div
-          key={`${activeCategory}:${searchQuery}`}
-          className="flex-1 min-w-0 p-4 overflow-y-auto mv-thin-scroll"
+          key={activeCategory}
+          className="mv-fade-in flex-1 min-w-0 p-4 overflow-y-auto mv-thin-scroll"
         >
           {visibleTemplates.length === 0 ? (
             <EmptyState
@@ -545,7 +545,10 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
               )}
             </div>
 
-            <div className="flex-1 min-h-[160px] overflow-y-auto mv-thin-scroll p-4 bg-sidebar">
+            <div
+              key={selectedTemplate.id}
+              className="mv-fade-in flex-1 min-h-[160px] overflow-y-auto mv-thin-scroll p-4 bg-sidebar"
+            >
               <div className="text-caption font-medium text-tertiary uppercase tracking-wider mb-2">
                 Markdown 结构预览
               </div>

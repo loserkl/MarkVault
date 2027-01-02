@@ -70,6 +70,7 @@ import {
   useConfirm
 } from '../../ui'
 import { isConfirmDialogOpen } from '../../hooks/useHotkeys'
+import { isPageGuideTourOpen } from '../../ui/PageGuide'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { scrollItemIntoView } from '../../utils/scrollItemIntoView'
 import { SplitPane } from './SplitPane'
@@ -716,11 +717,42 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
   useEffect(() => {
     if (screen !== 'workspace' || !scanResult) return
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || isConfirmDialogOpen() || hasOpenPortalMenu()) return
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.keyCode === 229 ||
+        isConfirmDialogOpen() ||
+        hasOpenPortalMenu() ||
+        isPageGuideTourOpen()
+      ) {
+        return
+      }
       const target = e.target as HTMLElement | null
       const inEditable = Boolean(
         target && (target.matches('input, textarea, select') || target.isContentEditable)
       )
+
+      if (e.key === 'Escape' && !inEditable && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (checkedItems.size > 0) {
+          e.preventDefault()
+          e.stopPropagation()
+          setCheckedItems(new Map())
+          return
+        }
+        if (categoryFilter) {
+          e.preventDefault()
+          e.stopPropagation()
+          setCategoryFilter(null)
+          return
+        }
+        if (selectedPath) {
+          e.preventDefault()
+          e.stopPropagation()
+          setSelectedPath(null)
+          setHoveredPath(null)
+          return
+        }
+      }
 
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'r') {
         e.preventDefault()
@@ -853,10 +885,12 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
       }
     }
 
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
+    document.addEventListener('keydown', handleKeyDown, false)
+    return () => document.removeEventListener('keydown', handleKeyDown, false)
   }, [
     canGoUp,
+    categoryFilter,
+    checkedItems.size,
     deleting,
     executeDelete,
     handleGoBack,
@@ -1337,7 +1371,8 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                 firstClassName="min-h-0 flex flex-col bg-window"
                 secondClassName="min-h-0 flex flex-col bg-window"
                 first={
-                  viewMode === 'sunburst' ? (
+                  <div key={viewMode} className="mv-fade-in flex-1 min-h-0 flex flex-col overflow-hidden">
+                  {viewMode === 'sunburst' ? (
                     <DiskSunburstChart
                       focusNode={focusNode}
                       rootTotalSize={rootTotalSize}
@@ -1474,7 +1509,8 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                         </div>
                       </div>
                     )
-                  })()
+                  })()}
+                  </div>
                 }
                 second={
                   <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
