@@ -6,7 +6,7 @@
 
 macOS / Windows · 笔记存本地文件夹 · 不登录离线可用 · 4.88 MB 签名热更新
 
-[![Release](https://img.shields.io/badge/Release-v0.3.30-2563eb.svg)](#下载安装)
+[![Release](https://img.shields.io/badge/Release-v0.3.31-2563eb.svg)](#下载安装)
 [![Hot Update](https://img.shields.io/badge/Hot%20Update-4.88%20MB-10b981.svg)](#下载安装)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-lightgrey.svg)](#下载安装)
@@ -25,12 +25,12 @@ macOS / Windows · 笔记存本地文件夹 · 不登录离线可用 · 4.88 MB 
 
 ## 核心亮点
 
-- **纯本地 Markdown & 1:1 写作阅读**：打开任意本地文件夹即可使用，保存标准 Markdown；写作 / 源码 / 阅读三种视图，阅读模式与写作效果 1:1 一致；侧栏支持文件夹与笔记拖拽排序，选中目录直接 `Cmd/Ctrl+V` 粘贴导入文档。
+- **纯本地 Markdown & 1:1 写作阅读**：打开任意本地文件夹即可使用，保存标准 Markdown；写作 / 源码 / 阅读三种视图，阅读模式与写作效果 1:1 一致；格式工具栏融入顶栏中间不遮挡正文（支持正文 / H1–H4 标题下拉、超链接与流程图直达、撤销重做可用态与常用片段），侧栏支持拖拽排序与 `Cmd/Ctrl+V` 粘贴导入。
 - **表格、着色、分屏对照与流程图**：支持文字与表格单元格着色（导出原样保留）、框选数值自动算合计均值、行列移动排序、复制表格到 Excel/飞书或转图发微信；双笔记左右分屏对照；内置 Mermaid 流程图与泳道图画布双向同步。
-- **全局键盘 / 鼠标侧键快捷键与提醒**：后台常驻，任意界面一键呼出截图、剪贴板、文件搜索或待办浮窗，支持绑定**鼠标中键 / 侧键 1 / 侧键 2**；日程提醒支持自然语言创建与飞书 / 钉钉 / 企微推送。
-- **本地 MCP 服务**：免装 Node.js，一键接入 Cursor、Claude Code、Codex、Antigravity 等 10 款主流 AI 工具，支持细粒度权限控制与隐私笔记隔离。
+- **精修宽屏设置 & 全局键鼠快捷键**：设置中心铺满宽屏并重新排布，快捷键页支持范围筛选、折叠高级选项与 3 列应用内速查；支持绑定**鼠标中键 / 侧键 1 / 侧键 2**，日程提醒支持自然语言创建与飞书 / 钉钉 / 企微推送。
+- **本地 MCP 服务**：免装 Node.js，3 列网格一键接入 Cursor、Claude Code、Codex、Antigravity 等 10 款主流 AI 工具，支持细粒度权限控制与隐私笔记隔离。
 - **精选 42 款内置离线工具**：截图贴屏与离线 OCR、剪贴板历史（批量合并）、JSON 工具、文件快速搜索、磁盘分析、桌面悬浮球、网页/本地 HTML 独立窗与密码文档等，按需启用。
-- **私有 Git 同步 & 签名热更新**：绑定自己的 Gitee / GitHub 私有仓库多端同步（冲突保留副本不丢稿）；小版本走 Ed25519 签名热更新补丁，免重下大安装包。
+- **清晰背景适配 & 签名热更新**：支持自定义软件背景图（实时预览调节透明与模糊），浮层菜单与悬浮工具条清晰不透底；绑定自己的 Gitee / GitHub 私有仓库多端同步，小版本走 Ed25519 签名热更新补丁，免重下大安装包。
 
 ---
 
@@ -44,7 +44,7 @@ macOS / Windows · 笔记存本地文件夹 · 不登录离线可用 · 4.88 MB 
 | :---: | :---: |
 | ![双笔记左右对照](./docs/screenshots/17-dual-note-reference.png) | ![深色主题](./docs/screenshots/05-dark-mode.png) |
 
-| MCP 服务（本地接口）<br><sub>一键接入 10 款主流 AI 工具，隐私文档默认彻底隔离</sub> | 流程图与泳道图画布<br><sub>拖拽编辑节点与泳道分组，与 Mermaid 源码双向同步</sub> |
+| MCP 服务（本地接口）<br><sub>3 列网格一键接入 10 款主流 AI 工具，隐私文档默认彻底隔离</sub> | 流程图与泳道图画布<br><sub>拖拽编辑节点与泳道分组，与 Mermaid 源码双向同步</sub> |
 | :---: | :---: |
 | ![MCP 服务](./docs/screenshots/15-mcp-ai-channel.png) | ![流程图画布](./docs/screenshots/13-flowchart-canvas.png) |
 
@@ -74,7 +74,7 @@ macOS / Windows · 笔记存本地文件夹 · 不登录离线可用 · 4.88 MB 
 
 ## 全局快捷键
 
-在「设置 → 快捷键」点击右侧键帽即可录制，**同时支持键盘组合键与鼠标中键 / 侧键 1 / 侧键 2**；macOS 默认前缀 `Option+Shift`，Windows 默认前缀 `Ctrl+Alt`，可一键整体替换前缀并排查冲突。
+在「设置 → 快捷键」点击右侧键帽即可录制，**同时支持键盘组合键与鼠标中键 / 侧键 1 / 侧键 2**；顶部支持按范围筛选与搜索，高级选项默认折叠，下方提供 3 列系统热键卡、2 列插件热键卡与 3 列应用内快捷键速查。
 
 <div align="center">
   <img src="./docs/screenshots/20-global-shortcuts.png" alt="全局键盘与鼠标侧键快捷键设置" width="900" />
@@ -94,8 +94,8 @@ macOS / Windows · 笔记存本地文件夹 · 不登录离线可用 · 4.88 MB 
 
 ## 下载安装
 
-- **已安装旧版本**：打开「设置 → 关于与隐私 → 软件更新」，直接拉取 `v0.3.30`（`4.88 MB` 热更新，免重装）。
-- **首次安装**：先下载对应系统的基础安装包（`v0.3.23`），打开后在设置里点一下热更新即可升到 `v0.3.30`。
+- **已安装旧版本**：打开「设置 → 关于与隐私 → 软件更新」，直接拉取 `v0.3.31`（`4.88 MB` 热更新，免重装）。
+- **首次安装**：先下载对应系统的基础安装包（`v0.3.23`），打开后在设置里点一下热更新即可升到 `v0.3.31`。
 
 | 平台 | 国内下载（Gitee） | 单文件下载（GitHub） |
 | --- | --- | --- |
@@ -105,7 +105,7 @@ macOS / Windows · 笔记存本地文件夹 · 不登录离线可用 · 4.88 MB 
 | **macOS M 系列（M1–M4）** | **[arm64.dmg (91M 单文件)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.23/MarkVault-0.3.23-arm64.dmg)** | [arm64.dmg (91M)](https://github.com/loserkl/MarkVault/releases/download/v0.3.23/MarkVault-0.3.23-arm64.dmg) |
 | **macOS Intel** | [卷 1 (.001 · 75M)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.23/MarkVault-0.3.23-x64.dmg.7z.001) · [卷 2 (.002 · 27M)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.23/MarkVault-0.3.23-x64.dmg.7z.002) | [x64.dmg (102M)](https://github.com/loserkl/MarkVault/releases/download/v0.3.23/MarkVault-0.3.23-x64.dmg) |
 
-> Gitee 单文件限 100M，分卷下载到同一目录后右键 `.001` 解压即可。 · [Gitee v0.3.30](https://gitee.com/losertangxuesong/mark-vault/releases/tag/v0.3.30) · [GitHub v0.3.30](https://github.com/loserkl/MarkVault/releases/tag/v0.3.30)
+> Gitee 单文件限 100M，分卷下载到同一目录后右键 `.001` 解压即可。 · [Gitee v0.3.31](https://gitee.com/losertangxuesong/mark-vault/releases/tag/v0.3.31) · [GitHub v0.3.31](https://github.com/loserkl/MarkVault/releases/tag/v0.3.31)
 
 <details>
 <summary><b>首次打开提示安全拦截？</b></summary>
@@ -119,7 +119,7 @@ macOS / Windows · 笔记存本地文件夹 · 不登录离线可用 · 4.88 MB 
 
 ## 常见问题
 
-- **macOS 鼠标侧键或全局热键无响应？** 在「系统设置 → 隐私与安全性 → 辅助功能」勾选 MarkVault，回到设置页点「重新抢占」。
+- **macOS 鼠标侧键或全局热键无响应？** 在「系统设置 → 隐私与安全性 → 辅助功能」勾选 MarkVault，回到设置页「高级选项」点「刷新注册」。
 - **升级会丢笔记吗？** 不会，笔记保存在本地文件夹，热更新仅替换程序脚本。
 - **Windows 选目录报 EPERM？** 避开 `C:\Program Files`，点击「一键使用默认目录」即可。
 
