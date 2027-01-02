@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { renameSyncWithRetry } from './fsRetry'
 import type {
   GlobalShortcutEngine,
   GlobalShortcutEntry,
@@ -548,7 +549,16 @@ export class GlobalShortcutManager {
       }
       const tmp = `${this.filePath}.tmp`
       fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8')
-      fs.renameSync(tmp, this.filePath)
+      try {
+        renameSyncWithRetry(tmp, this.filePath)
+      } catch (err) {
+        try {
+          if (fs.existsSync(tmp)) fs.unlinkSync(tmp)
+        } catch {
+          // ignore temp cleanup failure
+        }
+        throw err
+      }
     } catch {
       // ignore persistence errors in read-only edge cases
     }

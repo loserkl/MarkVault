@@ -212,6 +212,7 @@ interface WorkflowEdgeData extends Record<string, unknown> {
   editToken: number
   flowAnimated: boolean
   highlighted: boolean
+  reciprocalOffset?: number
 }
 
 type WorkflowRFNode = Node<WorkflowNodeData, 'workflowNode'>
@@ -371,7 +372,8 @@ const WorkflowNodeComponent: React.FC<NodeProps<WorkflowRFNode>> = React.memo(({
                 setEditing(false)
               }
             }}
-            className={`nodrag nopan w-full min-w-[76px] resize-none rounded-sm bg-window/90 px-1.5 py-0.5 text-footnote ${alignClass} leading-snug text-primary outline-none ring-1 ring-accent select-text`}
+            data-custom-bg-solid="true"
+            className={`nodrag nopan w-full min-w-[76px] resize-none rounded-sm bg-window px-1.5 py-0.5 text-footnote ${alignClass} leading-snug text-primary outline-none ring-1 ring-accent select-text`}
           />
         ) : (
           <div className={`text-footnote font-medium leading-snug ${alignClass} break-words whitespace-pre-wrap w-full max-w-full`}>
@@ -576,7 +578,8 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
                 setEditing(false)
               }
             }}
-            className={`nodrag nopan w-36 rounded-sm bg-window/95 px-2 py-0.5 text-caption font-semibold text-center text-primary outline-none ring-1 ring-accent select-text ${
+            data-custom-bg-solid="true"
+            className={`nodrag nopan w-36 rounded-sm bg-window px-2 py-0.5 text-caption font-semibold text-center text-primary outline-none ring-1 ring-accent select-text ${
               data.laneOrientation === 'horizontal' ? 'mv-wf-lane-edit-float' : ''
             }`}
           />
@@ -629,7 +632,8 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
                         setEditingSectionIdx(null)
                       }
                     }}
-                    className="nodrag nopan pointer-events-auto w-28 rounded-sm bg-window/95 px-1.5 py-0.5 text-micro font-medium text-center text-primary outline-none ring-1 ring-accent select-text"
+                    data-custom-bg-solid="true"
+                    className="nodrag nopan pointer-events-auto w-28 rounded-sm bg-window px-1.5 py-0.5 text-micro font-medium text-center text-primary outline-none ring-1 ring-accent select-text"
                   />
                 ) : (
                   <span
@@ -701,7 +705,7 @@ const WorkflowEdgeComponent: React.FC<EdgeProps<WorkflowRFEdge>> = React.memo(
   }) => {
     const actionsRef = useContext(CanvasActionsContext)
     const curveMode = data?.curveMode ?? 'smoothstep'
-    const [edgePath, labelX, labelY] =
+    const [edgePath, rawLabelX, rawLabelY] =
       curveMode === 'bezier'
         ? getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition })
         : curveMode === 'straight'
@@ -715,6 +719,9 @@ const WorkflowEdgeComponent: React.FC<EdgeProps<WorkflowRFEdge>> = React.memo(
               targetPosition,
               borderRadius: 12
             })
+    const reciprocalOffset = data?.reciprocalOffset ?? 0
+    const labelX = rawLabelX
+    const labelY = rawLabelY + reciprocalOffset
 
     const [editing, setEditing] = useState(false)
     const [draft, setDraft] = useState(data?.label ?? '')
@@ -2048,9 +2055,12 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
 
     setRfEdges((prevEdges) => {
       const prevMap = new Map(prevEdges.map((e) => [e.id, e]))
+      const edgePairs = new Set(graph.edges.map((e) => `${e.from}->${e.to}`))
       return graph.edges.map((edge) => {
         const edgeStyle = getFlowEdgeStyle(edge)
         const arrow: FlowEdgeArrow = edge.arrow ?? 'arrow'
+        const hasReciprocal = edge.from !== edge.to && edgePairs.has(`${edge.to}->${edge.from}`)
+        const reciprocalOffset = hasReciprocal ? (edge.from < edge.to ? -24 : 24) : 0
         const handles = resolveSmartHandles(
           posMap.get(edge.from),
           posMap.get(edge.to),
@@ -2082,7 +2092,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           prev.data?.curveMode === edgeCurve &&
           prev.data?.editToken === editToken &&
           prev.data?.flowAnimated === flowAnimated &&
-          prev.data?.highlighted === highlighted
+          prev.data?.highlighted === highlighted &&
+          (prev.data?.reciprocalOffset ?? 0) === reciprocalOffset
         ) {
           return prev
         }
@@ -2108,7 +2119,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             curveMode: edgeCurve,
             editToken,
             flowAnimated,
-            highlighted
+            highlighted,
+            reciprocalOffset
           }
         }
       })
@@ -3167,7 +3179,38 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           if (anchorNode?.subgraphId) assignedSgId = anchorNode.subgraphId
           const dx = draft.direction === 'LR' ? 244 : draft.direction === 'RL' ? -244 : 0
           const dy = draft.direction === 'TD' ? 128 : draft.direction === 'BT' ? -128 : 0
-          targetPos = {
+          const isHorizFlow = draft.direction === 'LR' || draft.direction === 'RL'
+          const collides = (cand: { x: number; y: number }): boolean => {
+            const margin = 20
+            return draft.nodes.some((n) => {
+              const p = draft.positions?.[n.id]
+              if (!p) return false
+              const nd = getShapeDefaultDimensions(getFlowVisualShapeKey(n))
+              const nw = p.w ?? nd.w
+              const nh = p.h ?? nd.h
+              return (
+                cand.x < p.x + nw + margin &&
+                cand.x + dim.w + margin > p.x &&
+                cand.y < p.y + nh + margin &&
+                cand.y + dim.h + margin > p.y
+              )
+            })
+          }
+          const perpOffsets = [0, 1, -1, 2, -2, 3, -3, 4, -4]
+          let resolvedPos: { x: number; y: number } | null = null
+          for (let step = 1; step <= 6 && !resolvedPos; step++) {
+            for (const po of perpOffsets) {
+              const cand = {
+                x: snapCoord(base.x + dx * step + (isHorizFlow ? 0 : po * 224), snapEnabled),
+                y: snapCoord(base.y + dy * step + (isHorizFlow ? po * 116 : 0), snapEnabled)
+              }
+              if (!collides(cand)) {
+                resolvedPos = cand
+                break
+              }
+            }
+          }
+          targetPos = resolvedPos ?? {
             x: snapCoord(base.x + dx, snapEnabled),
             y: snapCoord(base.y + dy, snapEnabled)
           }
@@ -4544,7 +4587,10 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             <div ref={alignGuideHRef} className="mv-wf-align-guide-h" aria-hidden="true" />
             {/* Multi-Selection Floating Alignment & Batch Action Bar */}
             {multiSelected && (
-              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2 py-1 rounded-xl border border-separator-strong bg-elevated/95 shadow-popover backdrop-blur-sm">
+              <div
+                data-custom-bg-solid="true"
+                className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2 py-1 rounded-xl border border-separator-strong bg-elevated shadow-popover"
+              >
                 <span className="text-caption font-medium text-primary px-1.5 tabular-nums whitespace-nowrap">
                   已选 {selectedNodeIds.length} 项
                 </span>
@@ -4649,7 +4695,10 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
               const laneIdx = subgraphs.findIndex((s) => s.id === selectedLane.id)
               const isHoriz = selectedLane.laneOrientation === 'horizontal'
               return (
-                <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2 py-1 rounded-xl border border-separator-strong bg-elevated/95 shadow-popover backdrop-blur-sm">
+                <div
+                  data-custom-bg-solid="true"
+                  className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2 py-1 rounded-xl border border-separator-strong bg-elevated shadow-popover"
+                >
                   <span className="text-caption font-medium text-primary px-1.5 max-w-[110px] truncate">
                     {selectedLane.title || selectedLane.id}
                   </span>
@@ -4796,7 +4845,10 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
               const curStyle = getFlowEdgeStyle(selectedEdge)
               const curArrow = selectedEdge.arrow ?? 'arrow'
               return (
-                <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2 py-1 rounded-xl border border-separator-strong bg-elevated/95 shadow-popover backdrop-blur-sm">
+                <div
+                  data-custom-bg-solid="true"
+                  className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2 py-1 rounded-xl border border-separator-strong bg-elevated shadow-popover"
+                >
                   <IconButton
                     size="xs"
                     label="编辑连线文字"
@@ -4882,7 +4934,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             {searchOpen && (
               <div
                 onMouseDown={(e) => e.stopPropagation()}
-                className="absolute top-3 right-3 z-20 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-separator-strong bg-elevated/95 shadow-popover backdrop-blur-sm"
+                data-custom-bg-solid="true"
+                className="absolute top-3 right-3 z-20 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-separator-strong bg-elevated shadow-popover"
               >
                 <Search className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
                 <input
@@ -5024,6 +5077,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                 role="menu"
                 style={{ left: contextMenu.x, top: contextMenu.y }}
                 onMouseDown={(e) => e.stopPropagation()}
+                data-custom-bg-solid="true"
                 className="absolute z-30 w-[212px] rounded-xl border border-separator-strong bg-elevated shadow-popover p-1.5 flex flex-col gap-0.5 select-none"
               >
                 {contextMenu.kind === 'node' && contextNode && (

@@ -885,7 +885,11 @@ export default function OcrTool(tool: WorkbenchToolProps) {
           >
             <Camera className="w-8 h-8 text-accent/70" strokeWidth={1.75} />
             <div className="text-footnote font-medium text-primary">直接 {PASTE_LABEL} 粘贴截图、拖入图片或点击选择</div>
-            <div className="text-caption text-tertiary">导入后自动本地 Vision 识别，支持表格提取与局部裁剪</div>
+            <div className="text-caption text-tertiary">
+              {IS_MAC
+                ? '导入后自动本地 Vision 识别，支持表格提取与局部裁剪'
+                : '导入后自动调用系统本地 OCR 识别，支持表格提取与局部裁剪'}
+            </div>
           </button>
         )}
       </div>

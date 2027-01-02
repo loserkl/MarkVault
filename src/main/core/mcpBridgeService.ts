@@ -13,6 +13,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
+import { renameSyncWithRetry } from './fsRetry'
 import path from 'node:path'
 import {
   DEFAULT_MCP_BRIDGE_PORT,
@@ -94,14 +95,14 @@ function atomicWriteFile(filePath: string, content: string, mode?: number): void
     }
   }
   try {
-    fs.renameSync(tmp, filePath)
-  } catch {
-    fs.writeFileSync(filePath, content, { encoding: 'utf8', ...(mode !== undefined ? { mode } : {}) })
+    renameSyncWithRetry(tmp, filePath)
+  } catch (err) {
     try {
-      fs.unlinkSync(tmp)
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp)
     } catch {
       // ignore temp cleanup failure
     }
+    throw err
   }
 }
 
@@ -839,7 +840,7 @@ export class McpBridgeService {
     const entryCompact = JSON.stringify(entry)
     const claudeCodeCommand =
       process.platform === 'win32'
-        ? `claude mcp add-json markvault "${entryCompact.replace(/"/g, '\\"')}"`
+        ? `claude mcp add-json markvault '${entryCompact.replace(/'/g, "''")}'`
         : `claude mcp add-json markvault '${entryCompact.replace(/'/g, "'\\''")}'`
     const codexToml = upsertTomlMcpServerBlock('', this.runtimeCommand, this.scriptPath).trim()
     const port = this.port || this.deps.getConfig().preferredPort || DEFAULT_MCP_BRIDGE_PORT

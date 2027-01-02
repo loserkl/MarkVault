@@ -1478,6 +1478,7 @@ const createCodeBlockCardView = (
           <Button variant="secondary" size="xs"
             type="button"
             contentEditable={false}
+            data-custom-bg-solid="true"
             onMouseDown={(e) => e.preventDefault()}
             onClick={handleExitBelow}
             className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 absolute bottom-2 right-2.5 bg-elevated hover:bg-elevated hover:border-accent/50 shadow-card"
@@ -1852,7 +1853,10 @@ const MathBlockView: React.FC<NodeViewProps> = React.memo(({ node, updateAttribu
       >
         <div dangerouslySetInnerHTML={{ __html: renderedHtml }} />
         {isEditable && !editing && (
-          <div className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 absolute top-2 right-2 flex items-center gap-0.5 rounded-md bg-elevated/95 border border-separator shadow-floating-bar p-0.5 transition-opacity">
+          <div
+            data-custom-bg-solid="true"
+            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 absolute top-2 right-2 flex items-center gap-0.5 rounded-md bg-elevated border border-separator shadow-floating-bar p-0.5 transition-opacity"
+          >
             <Button variant="plain" size="xs"
               type="button"
               onMouseDown={(e) => e.preventDefault()}
@@ -3520,7 +3524,8 @@ const createVaultImageView = (
                 setDragWidthPct(null)
                 updateAttributes({ width: null })
               }}
-              className={`absolute bottom-1.5 right-1.5 w-4 h-4 rounded-md bg-elevated/90 border border-separator-strong shadow-xs flex items-center justify-center cursor-nwse-resize transition-opacity ${
+              data-custom-bg-solid="true"
+              className={`absolute bottom-1.5 right-1.5 w-4 h-4 rounded-md bg-elevated border border-separator-strong shadow-xs flex items-center justify-center cursor-nwse-resize transition-opacity ${
                 selected || dragWidthPct !== null
                   ? 'opacity-100'
                   : 'opacity-0 group-hover:opacity-100'
@@ -3530,7 +3535,10 @@ const createVaultImageView = (
             </span>
           )}
           {dragWidthPct !== null && (
-            <span className="pointer-events-none absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-elevated/95 border border-separator text-micro font-mono font-semibold text-accent tabular-nums shadow-xs">
+            <span
+              data-custom-bg-solid="true"
+              className="pointer-events-none absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-elevated border border-separator text-micro font-mono font-semibold text-accent tabular-nums shadow-xs"
+            >
               {dragWidthPct}%
             </span>
           )}
@@ -4119,6 +4127,34 @@ export function createRichEditorExtensions(callbacks: RichEditorCallbacks) {
     createVaultImageExtension(callbacks.onOpenImageLightbox, callbacks.onToast),
     TaskList,
     TaskItem.configure({ nested: true }),
+    Extension.create({
+      name: 'readOnlyCheckboxGuard',
+      addProseMirrorPlugins() {
+        const syncCheckboxes = (view: { editable: boolean; dom: HTMLElement }) => {
+          const readonly = !view.editable
+          view.dom.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').forEach((cb) => {
+            if (cb.disabled !== readonly) cb.disabled = readonly
+            const targetTab = readonly ? -1 : 0
+            if (cb.tabIndex !== targetTab) cb.tabIndex = targetTab
+            if (readonly) cb.setAttribute('aria-disabled', 'true')
+            else cb.removeAttribute('aria-disabled')
+          })
+        }
+        return [
+          new Plugin({
+            key: new PluginKey('mvReadOnlyCheckboxGuard'),
+            view(editorView) {
+              syncCheckboxes(editorView)
+              return {
+                update(view) {
+                  syncCheckboxes(view)
+                }
+              }
+            }
+          })
+        ]
+      }
+    }),
     NoteTable,
     TableRow,
     AlignedTableHeader,

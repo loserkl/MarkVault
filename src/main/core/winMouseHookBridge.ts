@@ -2,6 +2,7 @@ import { spawn, type ChildProcessByStdio } from 'child_process'
 import type { Readable, Writable } from 'stream'
 import fs from 'fs'
 import path from 'path'
+import { renameSyncWithRetry } from './fsRetry'
 import embeddedWinMouseHookScript from '../../../native/windows/markvault-mouse-hook.ps1?raw'
 import type { GlobalShortcutId } from '../../shared/types'
 import type { MacEventTapBinding, MacEventTapStatus } from './macEventTapBridge'
@@ -90,7 +91,16 @@ export class WinMouseHookBridge {
       fs.mkdirSync(dir, { recursive: true })
       const tmpPath = `${targetPath}.${process.pid}.tmp`
       fs.writeFileSync(tmpPath, embeddedWinMouseHookScript, 'utf8')
-      fs.renameSync(tmpPath, targetPath)
+      try {
+        renameSyncWithRetry(tmpPath, targetPath)
+      } catch (err) {
+        try {
+          if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath)
+        } catch {
+          // ignore temp cleanup failure
+        }
+        throw err
+      }
       return targetPath
     } catch {
       return fs.existsSync(targetPath) ? targetPath : null

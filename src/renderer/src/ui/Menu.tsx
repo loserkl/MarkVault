@@ -289,6 +289,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         role={dialogLabel ? 'dialog' : 'menu'}
         aria-label={dialogLabel}
         data-side={effectivePos.side}
+        data-portal-menu="true"
         tabIndex={-1}
         inert={closing}
         aria-hidden={closing || undefined}

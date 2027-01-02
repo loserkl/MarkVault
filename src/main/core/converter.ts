@@ -4102,6 +4102,200 @@ export async function importHtmlFiles(
   return { importedNotes, importedFolders: 0, extractedImages, skippedDuplicates, warnings }
 }
 
+const RTF_IGNORED_DESTINATIONS = new Set([
+  'fonttbl',
+  'colortbl',
+  'stylesheet',
+  'info',
+  'pict',
+  'header',
+  'headerl',
+  'headerr',
+  'headerf',
+  'footer',
+  'footerl',
+  'footerr',
+  'footerf',
+  'listtable',
+  'listoverridetable',
+  'revtbl',
+  'rsidtbl',
+  'generator',
+  'themedata',
+  'colorschememapping',
+  'latentstyles',
+  'datastore',
+  'xmlnstbl'
+])
+
+function rtfCodePageToEncoding(cpg: number): string {
+  switch (cpg) {
+    case 936:
+    case 54936:
+      return 'gb18030'
+    case 950:
+      return 'big5'
+    case 932:
+      return 'shift_jis'
+    case 949:
+      return 'euc-kr'
+    case 65001:
+      return 'utf-8'
+    case 1252:
+    default:
+      return 'windows-1252'
+  }
+}
+
+export function extractPlainTextFromRtf(buf: Buffer): string {
+  const ascii = buf.toString('latin1')
+  const cpgMatch = /\\ansicpg(\d+)/.exec(ascii)
+  const encoding = cpgMatch ? rtfCodePageToEncoding(Number(cpgMatch[1])) : 'gb18030'
+  let decoder: TextDecoder
+  try {
+    decoder = new TextDecoder(encoding, { fatal: false })
+  } catch {
+    decoder = new TextDecoder('windows-1252', { fatal: false })
+  }
+
+  interface RtfGroupState {
+    skip: boolean
+    uc: number
+  }
+  const stack: RtfGroupState[] = [{ skip: false, uc: 1 }]
+  let skipChars = 0
+  let hexBytes: number[] = []
+  const parts: string[] = []
+
+  const flushHexBytes = () => {
+    if (hexBytes.length === 0) return
+    const bytes = Uint8Array.from(hexBytes)
+    hexBytes = []
+    if (!stack[stack.length - 1].skip) {
+      parts.push(decoder.decode(bytes))
+    }
+  }
+
+  const pushText = (text: string) => {
+    flushHexBytes()
+    if (!stack[stack.length - 1].skip) {
+      parts.push(text)
+    }
+  }
+
+  let i = 0
+  while (i < ascii.length) {
+    const ch = ascii[i]
+    if (ch === '{') {
+      flushHexBytes()
+      const parent = stack[stack.length - 1]
+      stack.push({ skip: parent.skip, uc: parent.uc })
+      i++
+      continue
+    }
+    if (ch === '}') {
+      flushHexBytes()
+      if (stack.length > 1) stack.pop()
+      i++
+      continue
+    }
+    if (ch === '\\') {
+      const next = ascii[i + 1]
+      if (!next) break
+      if (next === '*' && ascii[i + 2] === '\\') {
+        flushHexBytes()
+        stack[stack.length - 1].skip = true
+        i += 2
+        continue
+      }
+      if (next === "'") {
+        const hex = ascii.slice(i + 2, i + 4)
+        if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+          if (skipChars > 0) {
+            skipChars--
+          } else {
+            hexBytes.push(parseInt(hex, 16))
+          }
+          i += 4
+          continue
+        }
+      }
+      if (next === '\\' || next === '{' || next === '}') {
+        if (skipChars > 0) skipChars--
+        else pushText(next)
+        i += 2
+        continue
+      }
+      if (next === '\r' || next === '\n') {
+        pushText('\n')
+        i += 2
+        continue
+      }
+      if (next === '~') {
+        pushText(' ')
+        i += 2
+        continue
+      }
+      if (next === '-' || next === '_') {
+        if (next === '_') pushText('-')
+        i += 2
+        continue
+      }
+      const ctrlMatch = /^\\([a-zA-Z]+)(-?\d*) ?/.exec(ascii.slice(i))
+      if (ctrlMatch) {
+        const word = ctrlMatch[1].toLowerCase()
+        const paramRaw = ctrlMatch[2]
+        const param = paramRaw ? Number(paramRaw) : NaN
+        i += ctrlMatch[0].length
+        if (word === 'u' && Number.isFinite(param)) {
+          const code = param < 0 ? param + 65536 : param
+          pushText(String.fromCharCode(code))
+          skipChars = stack[stack.length - 1].uc
+          continue
+        }
+        if (word === 'uc' && Number.isFinite(param)) {
+          stack[stack.length - 1].uc = Math.max(0, param)
+          continue
+        }
+        if (RTF_IGNORED_DESTINATIONS.has(word)) {
+          flushHexBytes()
+          stack[stack.length - 1].skip = true
+          continue
+        }
+        if (word === 'par' || word === 'line' || word === 'row') {
+          pushText('\n')
+          continue
+        }
+        if (word === 'tab' || word === 'cell') {
+          pushText('\t')
+          continue
+        }
+        flushHexBytes()
+        continue
+      }
+      i += 2
+      continue
+    }
+    if (ch === '\r' || ch === '\n') {
+      i++
+      continue
+    }
+    if (skipChars > 0) {
+      skipChars--
+      i++
+      continue
+    }
+    pushText(ch)
+    i++
+  }
+  flushHexBytes()
+  return parts
+    .join('')
+    .replace(/\r\n?/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
 /**
  * Import RTF (.rtf) rich text documents.
  * macOS uses native textutil -> HTML -> Markdown; Windows/Linux falls back to clean RTF text extraction.
@@ -4157,15 +4351,7 @@ export async function importRtfFiles(
           }
         }
       } else {
-        const raw = fs.readFileSync(filePath, 'utf8')
-        markdown = raw
-          .replace(/\\par[d]?/g, '\n')
-          .replace(/\\tab/g, '\t')
-          .replace(/\\'([0-9a-fA-F]{2})/g, (_m, hex) => String.fromCharCode(parseInt(hex, 16)))
-          .replace(/\\[a-z]+-?\d* ?/gi, '')
-          .replace(/[{}]/g, '')
-          .replace(/\n{3,}/g, '\n\n')
-          .trim()
+        markdown = extractPlainTextFromRtf(fs.readFileSync(filePath))
       }
 
       const note = db.createImportedNote({

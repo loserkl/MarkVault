@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { app, shell } from 'electron'
+import { resolveWindowsPowerShellPath } from '../core/winPowerShell'
 import {
   dedupeStagedPaths,
   isProtectedSystemPath,
@@ -642,30 +643,42 @@ export class DiskAnalyzerService {
       const targetDir = st.isDirectory() ? normalized : path.dirname(normalized)
       if (process.platform === 'darwin') {
         await new Promise<void>((resolve, reject) => {
-          execFile('open', ['-a', 'Terminal', targetDir], (err) => (err ? reject(err) : resolve()))
+          execFile('/usr/bin/open', ['-a', 'Terminal', targetDir], (err) => (err ? reject(err) : resolve()))
         })
         return true
       }
       if (process.platform === 'win32') {
-        const powershell = path.win32.join(
-          process.env.SystemRoot || 'C:\\Windows',
-          'System32',
-          'WindowsPowerShell',
-          'v1.0',
-          'powershell.exe'
-        )
-        const child = spawn(
-          powershell,
-          ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process cmd.exe -WorkingDirectory $env:MV_TERM_DIR'],
-          {
-            env: { ...process.env, MV_TERM_DIR: targetDir },
-            detached: true,
-            stdio: 'ignore',
-            windowsHide: true
-          }
-        )
-        child.on('error', () => undefined)
-        child.unref()
+        const powershell = resolveWindowsPowerShellPath()
+        const spawned = await new Promise<boolean>((resolve) => {
+          const child = spawn(
+            powershell,
+            ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process cmd.exe -WorkingDirectory $env:MV_TERM_DIR'],
+            {
+              env: { ...process.env, MV_TERM_DIR: targetDir },
+              detached: true,
+              stdio: 'ignore',
+              windowsHide: true
+            }
+          )
+          let settled = false
+          child.once('error', () => {
+            if (!settled) {
+              settled = true
+              resolve(false)
+            }
+          })
+          child.once('spawn', () => {
+            if (!settled) {
+              settled = true
+              child.unref()
+              resolve(true)
+            }
+          })
+        })
+        if (!spawned) {
+          const openErr = await shell.openPath(targetDir)
+          if (openErr) throw new Error(`无法打开终端或目录：${openErr}`)
+        }
         return true
       }
       const openErr = await shell.openPath(targetDir)

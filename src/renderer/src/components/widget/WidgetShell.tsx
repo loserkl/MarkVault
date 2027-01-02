@@ -246,7 +246,9 @@ export function WidgetShell() {
   ]
   return (
     <div
-      className="mv-widget-shell select-none h-full w-full overflow-hidden rounded-xl bg-window border border-separator-strong/80 flex flex-col"
+      className={`mv-widget-shell select-none h-full w-full overflow-hidden ${
+        typeof navigator !== 'undefined' && /win/i.test(navigator.platform) ? 'rounded-none' : 'rounded-xl'
+      } bg-window border border-separator-strong/80 flex flex-col`}
       data-page-guide-surface
       aria-busy={resizing}
     >

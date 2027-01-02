@@ -308,10 +308,10 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
     }, [active, previewResult.hasMath, katexVersion])
 
     useEffect(() => {
-      if (active && trackActiveHeading) {
+      if (active) {
         onHeadingsChange(note.id, previewResult.headings)
       }
-    }, [active, trackActiveHeading, note.id, previewResult.headings, onHeadingsChange])
+    }, [active, note.id, previewResult.headings, onHeadingsChange])
 
     const onActiveHeadingChangeRef = useRef(onActiveHeadingChange)
     onActiveHeadingChangeRef.current = onActiveHeadingChange

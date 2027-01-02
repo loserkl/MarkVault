@@ -491,7 +491,7 @@ describe('Disk Analyzer Engine, Geometry, Safety & Service', () => {
     expect(uiSrc).toContain("navigator.platform")
     expect(overviewSrc).toContain("isMac ? '废纸篓' : '回收站'")
     expect(serviceSrc).toContain('normalizeRevealPath(normalized)')
-    expect(serviceSrc).toContain("child.on('error', () => undefined)")
+    expect(serviceSrc).toContain("child.once('error',")
     expect(serviceSrc).toContain('if (entry.cancelled) return')
   })
 })

@@ -69,7 +69,7 @@ export const EDITOR_GUIDES = {
     autoStart: true
   },
   split: guide('editor.split', '源码模式',
-    ['分栏与快捷定位', '拖动中间分栏线调整比例；左侧编辑区支持折叠章节与按 ⌘F 页内查找替换。', ['.cm-content', '[aria-label="编辑视图"]']],
+    ['分栏与快捷定位', `拖动中间分栏线调整比例；左侧编辑区支持折叠章节与按 ${typeof navigator !== 'undefined' && /mac/i.test(navigator.platform) ? '⌘F' : 'Ctrl+F'} 页内查找替换。`, ['.cm-content', '[aria-label="编辑视图"]']],
     ['联动工具处理', '选中片段后打开转换或 JSON 插件会自动带入内容，处理完可直接插回原文。', '[aria-label="导出与分享"]']),
   preview: guide('editor.preview', '阅读模式',
     ['快捷交互', '点击图片可放大预览、点击代码块一键复制，也可直接勾选文章里的任务复选框。', ['.mv-preview-scroll h1', '.mv-preview-scroll h2', '.mv-preview-scroll']],
@@ -370,8 +370,8 @@ export function getPluginPageGuide(id: string, title: string, manifest?: PluginM
     const isLocalHtml = isLocalHtmlFileUrl(manifest.webUrl)
     return guide(`plugin.${id}`, title, ...introduction,
       ['打开网页', isLocalHtml
-        ? '直接加载本机 HTML 与同目录资源，离线照常可用；默认点 × 立即释放内存，点击闪电图标可开启后台保活，按 ⌘⇧W 随时彻底关闭。'
-        : '支持点击钥匙图标记忆并自动填充登录账号密码（系统钥匙串加密）；默认点 × 立即释放内存，点击闪电图标可开启后台保活，按 ⌘⇧W 随时彻底关闭。',
+        ? `直接加载本机 HTML 与同目录资源，离线照常可用；默认点 × 立即释放内存，点击闪电图标可开启后台保活，按 ${typeof navigator !== 'undefined' && /mac/i.test(navigator.platform) ? '⌘⇧W' : 'Ctrl+Shift+W'} 随时彻底关闭。`
+        : `支持点击钥匙图标记忆并自动填充登录账号密码（系统钥匙串加密）；默认点 × 立即释放内存，点击闪电图标可开启后台保活，按 ${typeof navigator !== 'undefined' && /mac/i.test(navigator.platform) ? '⌘⇧W' : 'Ctrl+Shift+W'} 随时彻底关闭。`,
       '[data-guide-target="web-tool-navigation"]'],
       ['切换工具', '使用顶部插件切换器打开其他工具，或将窗口置顶方便对照。', '.mv-plugin-switcher'])
   }

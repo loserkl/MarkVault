@@ -1790,7 +1790,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
                 <IconButton
                   size="xs"
                   data-web-tool-zoom-trigger
-                  label="网页缩放（⌘+ / ⌘- / ⌘0，按站点记忆）"
+                  label="网页缩放（⌘/Ctrl + / - / 0，按站点记忆）"
                   onClick={() => setZoomControlsOpen(true)}
                 >
                   <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.75} />

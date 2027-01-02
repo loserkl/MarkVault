@@ -622,6 +622,84 @@ export function sortJsonKeysDeep(value: unknown): unknown {
   return value
 }
 
+function formatJsonPreservingOrder(raw: string, indentStr: string): string {
+  const out: string[] = []
+  let depth = 0
+  let inString = false
+  let escaped = false
+  let pendingOpen: '' | '{' | '[' = ''
+  const flushOpen = () => {
+    if (!pendingOpen) return
+    out.push(pendingOpen, '\n', indentStr.repeat(depth))
+    pendingOpen = ''
+  }
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]
+    if (inString) {
+      out.push(ch)
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') continue
+    if (ch === '"' ) {
+      flushOpen()
+      inString = true
+      out.push(ch)
+      continue
+    }
+    if (ch === '{' || ch === '[') {
+      flushOpen()
+      depth++
+      pendingOpen = ch
+      continue
+    }
+    if (ch === '}' || ch === ']') {
+      depth = Math.max(0, depth - 1)
+      if (pendingOpen) {
+        out.push(pendingOpen, ch)
+        pendingOpen = ''
+      } else {
+        out.push('\n', indentStr.repeat(depth), ch)
+      }
+      continue
+    }
+    if (ch === ',') {
+      out.push(',\n', indentStr.repeat(depth))
+      continue
+    }
+    if (ch === ':') {
+      out.push(': ')
+      continue
+    }
+    flushOpen()
+    out.push(ch)
+  }
+  if (pendingOpen) out.push(pendingOpen)
+  return out.join('')
+}
+
+function minifyJsonPreservingOrder(raw: string): string {
+  const out: string[] = []
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]
+    if (inString) {
+      out.push(ch)
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') continue
+    if (ch === '"') inString = true
+    out.push(ch)
+  }
+  return out.join('')
+}
+
 export function formatJson(
   raw: string,
   indent: JsonIndent = 2,
@@ -633,11 +711,19 @@ export function formatJson(
   if (!parsed.ok) {
     return { ok: false, error: parsed.error, line: parsed.line, column: parsed.column }
   }
-  const target = options?.sortKeys ? sortJsonKeysDeep(parsed.value) : parsed.value
+  const indentStr = getIndentString(indent)
+  if (options?.sortKeys) {
+    const target = sortJsonKeysDeep(parsed.value)
+    return {
+      ok: true,
+      value: target,
+      text: JSON.stringify(target, null, indentStr)
+    }
+  }
   return {
     ok: true,
-    value: target,
-    text: JSON.stringify(target, null, getIndentString(indent))
+    value: parsed.value,
+    text: formatJsonPreservingOrder(raw, indentStr)
   }
 }
 
@@ -653,7 +739,7 @@ export function minifyJson(
   return {
     ok: true,
     value: parsed.value,
-    text: JSON.stringify(parsed.value)
+    text: minifyJsonPreservingOrder(raw)
   }
 }
 

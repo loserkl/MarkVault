@@ -168,7 +168,7 @@ export function OrbShortcutModal({
           </div>
           <p className="text-micro text-tertiary">
             {recording
-              ? '按 Esc 退出录制。支持键盘组合键或鼠标中键/侧键（可搭配 ⌘/⌃/⌥/⇧）。'
+              ? `按 Esc 退出录制。支持键盘组合键或鼠标中键/侧键（可搭配 ${isMac ? '⌘/⌃/⌥/⇧' : 'Ctrl/Alt/Shift'}）。`
               : '设置后可在任意软件界面全局直接呼出。'}
           </p>
           {error && (

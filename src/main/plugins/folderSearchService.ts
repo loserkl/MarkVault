@@ -2128,7 +2128,8 @@ async function searchDirectoryContents(
   sortBy: FolderSearchSort,
   signal: AbortSignal
 ): Promise<PathSearchResult> {
-  if ((await getSearchPathKind(directory)) !== 'folder') {
+  const normalizedDir = process.platform === 'win32' ? normalizeDirScopeArg(directory) : directory
+  if ((await getSearchPathKind(normalizedDir)) !== 'folder') {
     throw new Error('所选目录无法读取')
   }
   signal.throwIfAborted()
@@ -2136,7 +2137,7 @@ async function searchDirectoryContents(
   if (terms.length === 0) {
     throw new Error('搜内容模式请输入要查找的关键词')
   }
-  const rootDir = path.resolve(process.platform === 'win32' ? normalizeDirScopeArg(directory) : directory)
+  const rootDir = path.resolve(normalizedDir)
   const isDriveRoot = isDriveRootScope(rootDir)
   const homeDir = homedir()
   const queue: string[] = [rootDir]

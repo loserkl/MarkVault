@@ -41,7 +41,9 @@ export function WidgetMiniBar({
       : '尚未打开仓库'
   return (
     <div
-      className="mv-widget-mini titlebar-drag flex h-full items-center gap-1.5 px-2 rounded-xl bg-window"
+      className={`mv-widget-mini titlebar-drag flex h-full items-center gap-1.5 px-2 ${
+        typeof navigator !== 'undefined' && /win/i.test(navigator.platform) ? 'rounded-none' : 'rounded-xl'
+      } bg-window`}
       onDoubleClick={(event) => {
         if (!(event.target as Element).closest('button')) void setCompact(false)
       }}

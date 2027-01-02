@@ -183,20 +183,13 @@ export async function hasClipboardFileCandidate(clipboardApi: {
       return (await hasOsFormat('public.file-url')) || (await hasOsFormat('NSFilenamesPboardType'))
     }
     if (process.platform === 'win32') {
-      if (
+      return (
         (await hasOsFormat('FileNameW')) ||
         (await hasOsFormat('FileName')) ||
         (await hasOsFormat('Shell IDList Array')) ||
-        (await hasOsFormat('CF_HDROP'))
-      ) {
-        return true
-      }
-      // Some legacy Win32 tools place CF_HDROP without exposing standard types in clipboard.read()
-      if (legacyFormats.length === 0 && itemTypes.length === 0) {
-        const text =
-          typeof clipboardApi.readText === 'function' ? await clipboardApi.readText() : ''
-        if (!text) return true
-      }
+        (await hasOsFormat('CF_HDROP')) ||
+        (await hasOsFormat('text/uri-list'))
+      )
     }
     return false
   } catch {

@@ -2670,6 +2670,9 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         } else if (e.shiftKey && (key === 'k' || e.code === 'KeyK')) {
           e.preventDefault()
           openLinkEditorRef.current()
+        } else if (e.shiftKey && (key === 'x' || e.code === 'KeyX')) {
+          e.preventDefault()
+          editor.chain().focus().toggleStrike().run()
         } else if (!e.shiftKey && (key === 'l' || e.code === 'KeyL')) {
           e.preventDefault()
           applyScopedBlockFormat(editor, 'taskList')

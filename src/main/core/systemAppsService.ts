@@ -61,14 +61,19 @@ export function isValidSystemAppPath(
   appPath: string,
   platform: NodeJS.Platform = process.platform
 ): boolean {
-  if (typeof appPath !== 'string' || !appPath.trim()) return false
-  const resolved = path.resolve(appPath)
-  if (!path.isAbsolute(resolved)) return false
+  if (typeof appPath !== 'string') return false
+  const trimmed = appPath.trim()
+  if (!trimmed) return false
+  const isAbs =
+    platform === 'win32'
+      ? /^[a-zA-Z]:[\\/]/.test(trimmed) || /^\\\\[^\\]+\\[^\\]+/.test(trimmed)
+      : path.posix.isAbsolute(trimmed)
+  if (!isAbs) return false
   if (platform === 'darwin') {
-    return /\.app$/i.test(resolved)
+    return /\.app$/i.test(trimmed)
   }
   if (platform === 'win32') {
-    return /\.(exe|lnk|appref-ms)$/i.test(resolved)
+    return /\.(exe|lnk|appref-ms)$/i.test(trimmed)
   }
   return false
 }

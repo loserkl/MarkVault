@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import crypto from 'crypto'
+import { renameSyncWithRetry } from './fsRetry'
 import { normalizeThemeMode } from '../../shared/theme'
 import { getAiProviderPreset } from '../../shared/aiPresets'
 import {
@@ -626,7 +627,7 @@ export class ConfigStore {
     const tempFile = path.join(dir, `.markvault-config-${process.pid}.tmp`)
     try {
       fs.writeFileSync(tempFile, JSON.stringify(this.data, null, 2), { encoding: 'utf8', mode: 0o600 })
-      fs.renameSync(tempFile, this.filePath)
+      renameSyncWithRetry(tempFile, this.filePath)
     } catch (err) {
       try {
         if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile)

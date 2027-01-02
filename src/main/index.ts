@@ -3,6 +3,7 @@
  * 作者：Xuesong Tang
  */
 import { parseImageDimensions } from './core/imageDimensions'
+import { resolveWindowsPowerShellPath } from './core/winPowerShell'
 import type { KeepAwakeService } from './plugins/keepAwakeService'
 import { awakeLabel, type AwakeRequest } from '../shared/keepAwake'
 import { PluginJsonStore } from './plugins/pluginJsonStore'
@@ -8053,11 +8054,17 @@ function isMeaningfullySmallerThanWorkArea(
 function computeMainWindowRestoreBounds(win: BrowserWindow): Electron.Rectangle {
   const workArea = screen.getDisplayMatching(win.getBounds()).workArea
   if (mainWindowRestoreBounds && isMeaningfullySmallerThanWorkArea(mainWindowRestoreBounds, workArea)) {
-    return fitWindowToWorkArea(
-      workArea,
-      { width: mainWindowRestoreBounds.width, height: mainWindowRestoreBounds.height },
-      { width: 720, height: 560 }
+    const width = Math.min(workArea.width, Math.max(720, mainWindowRestoreBounds.width))
+    const height = Math.min(workArea.height, Math.max(560, mainWindowRestoreBounds.height))
+    const x = Math.min(
+      Math.max(mainWindowRestoreBounds.x, workArea.x),
+      workArea.x + workArea.width - width
     )
+    const y = Math.min(
+      Math.max(mainWindowRestoreBounds.y, workArea.y),
+      workArea.y + workArea.height - height
+    )
+    return { x, y, width, height }
   }
   const width = Math.min(1200, Math.max(880, Math.round(workArea.width * 0.8)))
   const height = Math.min(780, Math.max(600, Math.round(workArea.height * 0.82)))
@@ -8494,7 +8501,7 @@ function registerIpcHandlers(): void {
       const current = mainWindow.getBounds()
       const wa = screen.getDisplayMatching(current).workArea
       if (!isMeaningfullySmallerThanWorkArea(current, wa)) {
-        mainWindow.setBounds(target, true)
+        mainWindow.setBounds(target, process.platform === 'darwin')
       }
       broadcastMainWindowMaximized(mainWindow, true)
       return false
@@ -12057,30 +12064,42 @@ function registerIpcHandlers(): void {
     const targetDir = st.isDirectory() ? normalized : path.dirname(normalized)
     if (process.platform === 'darwin') {
       await new Promise<void>((resolve, reject) => {
-        execFile('open', ['-a', 'Terminal', targetDir], (err) => (err ? reject(err) : resolve()))
+        execFile('/usr/bin/open', ['-a', 'Terminal', targetDir], (err) => (err ? reject(err) : resolve()))
       })
       return true
     }
     if (process.platform === 'win32') {
-      const powershell = path.win32.join(
-        process.env.SystemRoot || 'C:\\Windows',
-        'System32',
-        'WindowsPowerShell',
-        'v1.0',
-        'powershell.exe'
-      )
-      const child = spawn(
-        powershell,
-        ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process cmd.exe -WorkingDirectory $env:MV_TERM_DIR'],
-        {
-          env: { ...process.env, MV_TERM_DIR: targetDir },
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: true
-        }
-      )
-      child.on('error', () => undefined)
-      child.unref()
+      const powershell = resolveWindowsPowerShellPath()
+      const spawned = await new Promise<boolean>((resolve) => {
+        const child = spawn(
+          powershell,
+          ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process cmd.exe -WorkingDirectory $env:MV_TERM_DIR'],
+          {
+            env: { ...process.env, MV_TERM_DIR: targetDir },
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true
+          }
+        )
+        let settled = false
+        child.once('error', () => {
+          if (!settled) {
+            settled = true
+            resolve(false)
+          }
+        })
+        child.once('spawn', () => {
+          if (!settled) {
+            settled = true
+            child.unref()
+            resolve(true)
+          }
+        })
+      })
+      if (!spawned) {
+        const openErr = await shell.openPath(targetDir)
+        if (openErr) throw new Error(`无法打开终端或目录：${openErr}`)
+      }
       return true
     }
     const openErr = await shell.openPath(targetDir)
@@ -12096,7 +12115,13 @@ function registerIpcHandlers(): void {
       const st = await fs.promises.stat(normalized).catch(() => null)
       if (!st || !st.isFile()) throw new Error('文件已移动或无法读取')
       if (st.size > 2 * 1024 * 1024) throw new Error('文件超过 2 MiB，请直接用外部应用打开')
-      const content = await fs.promises.readFile(normalized, 'utf8')
+      const buf = await fs.promises.readFile(normalized)
+      let content: string
+      try {
+        content = new TextDecoder('utf-8', { fatal: true }).decode(buf)
+      } catch {
+        content = new TextDecoder('gb18030').decode(buf)
+      }
       return { name: path.basename(normalized), content }
     }
   )
@@ -12794,7 +12819,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
   if (process.platform === 'win32') {
     return new Promise((resolve) => {
       execFile(
-        'powershell.exe',
+        resolveWindowsPowerShellPath(),
         [
           '-NoProfile',
           '-NonInteractive',

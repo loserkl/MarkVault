@@ -116,6 +116,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
     const onKeyDown = (event: KeyboardEvent) => {
       event.preventDefault()
       event.stopPropagation()
+      event.stopImmediatePropagation()
       if (event.key === 'Escape' || event.code === 'Escape') {
         setRecordingId(null)
         return
@@ -179,6 +180,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
     const onKeyDown = (event: KeyboardEvent) => {
       event.preventDefault()
       event.stopPropagation()
+      event.stopImmediatePropagation()
       if (event.code === 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
         setDiagActive(false)
         return

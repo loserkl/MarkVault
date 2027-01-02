@@ -351,6 +351,7 @@ export const Sheet: React.FC<SheetProps> = ({
       }
 
       if (e.key === 'Escape') {
+        if (document.querySelector('[data-hotkey-recording="true"]')) return
         e.preventDefault()
         e.stopPropagation()
         const activeEl = document.activeElement

@@ -163,6 +163,7 @@ export function probeVaultDirectoryWritable(
   const probeName = `.markvault-write-probe-${process.pid}-${Date.now()}`
   const probeFile = path.join(resolved, probeName)
 
+  let dataProbe: string | null = null
   try {
     fs.mkdirSync(resolved, { recursive: true })
     const stat = fs.statSync(resolved)
@@ -174,15 +175,18 @@ export function probeVaultDirectoryWritable(
 
     const dataDir = path.join(resolved, 'data')
     if (fs.existsSync(dataDir)) {
-      const dataProbe = path.join(dataDir, probeName)
+      dataProbe = path.join(dataDir, probeName)
       fs.writeFileSync(dataProbe, 'ok', 'utf8')
       fs.unlinkSync(dataProbe)
     }
   } catch (err) {
-    try {
-      if (fs.existsSync(probeFile)) fs.unlinkSync(probeFile)
-    } catch {
-      // ignore cleanup error
+    for (const temp of [probeFile, dataProbe]) {
+      if (!temp) continue
+      try {
+        if (fs.existsSync(temp)) fs.unlinkSync(temp)
+      } catch {
+        // ignore cleanup error
+      }
     }
     throw formatVaultAccessError(resolved, err, platform)
   }

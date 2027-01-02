@@ -46,7 +46,7 @@ export const FlowchartCanvasModal: React.FC<FlowchartCanvasModalProps> = ({
   return (
     <Sheet
       open={open}
-      onClose={handleConfirm}
+      onClose={onClose}
       title="工作流画布设计"
       subtitle="拖拽节点与拉线编排，自动保存为标准 Mermaid 流程图"
       icon={<Workflow className="w-4 h-4" strokeWidth={1.75} />}

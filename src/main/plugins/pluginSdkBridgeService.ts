@@ -123,8 +123,17 @@ export function isSensitiveRootDir(realDir: string, homeDir = os.homedir()): boo
     path.join(realHome, '.aws'),
     path.join(realHome, '.gnupg'),
     path.join(realHome, '.kube'),
-    path.join(realHome, 'Library')
+    path.join(realHome, 'Library'),
+    path.join(realHome, 'AppData')
   ]
+  const dynamicWinDirs = [
+    process.env.APPDATA,
+    process.env.LOCALAPPDATA,
+    process.env.ProgramData,
+    process.env.SystemRoot,
+    process.env.ProgramFiles,
+    process.env['ProgramFiles(x86)']
+  ].filter((v): v is string => Boolean(v && v.trim()))
   const sensitiveSystemDirs = [
     '/etc',
     '/private/etc',
@@ -134,7 +143,9 @@ export function isSensitiveRootDir(realDir: string, homeDir = os.homedir()): boo
     '/sbin',
     'C:\\Windows',
     'C:\\Program Files',
-    'C:\\Program Files (x86)'
+    'C:\\Program Files (x86)',
+    'C:\\ProgramData',
+    ...dynamicWinDirs
   ]
   for (const s of [...sensitiveUnderHome, ...sensitiveSystemDirs]) {
     let realS = path.resolve(s)
@@ -336,7 +347,7 @@ export class PluginSdkFolderScopeManager {
     const lower = name.trim().toLowerCase()
     if (!lower) return true
     if (SKIP_DIR_NAMES.has(lower)) return true
-    if (lower === 'library') {
+    if (lower === 'library' || lower === 'appdata') {
       const parentNorm =
         process.platform === 'win32'
           ? path.dirname(currentDirReal).toLowerCase()

@@ -465,9 +465,11 @@ export function useCodeMirror(params: {
     const markdownShortcuts = keymap.of([
       { key: 'Mod-b', run: (v) => wrapSelection(v, '**', '**', '加粗文本') },
       { key: 'Mod-i', run: (v) => wrapSelection(v, '*', '*', '斜体文本') },
+      { key: 'Mod-u', run: (v) => wrapSelection(v, '<u>', '</u>', '下划线文本') },
       { key: 'Mod-e', run: (v) => wrapSelection(v, '`', '`', 'code') },
       { key: 'Mod-Shift-c', run: (v) => insertCodeBlockAtCursor(v, 'ts') },
       { key: 'Mod-Shift-h', run: (v) => wrapSelection(v, '==', '==', '高亮内容') },
+      { key: 'Mod-Shift-k', run: (v) => wrapSelection(v, '[', '](https://)', '链接文本') },
       { key: 'Mod-Shift-x', run: (v) => wrapSelection(v, '~~', '~~', '删除线') },
       {
         key: 'Mod-Shift-\\',

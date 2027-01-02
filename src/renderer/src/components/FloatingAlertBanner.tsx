@@ -172,7 +172,9 @@ export const FloatingAlertBanner: React.FC = () => {
     <div
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      className="h-full w-full p-3.5 flex flex-col justify-between bg-popover/95 text-primary border border-separator-strong/90 rounded-xl overflow-hidden select-none mv-slide-down"
+      className={`h-full w-full p-3.5 flex flex-col justify-between bg-popover/95 text-primary border border-separator-strong/90 ${
+        typeof navigator !== 'undefined' && /win/i.test(navigator.platform) ? 'rounded-none' : 'rounded-xl'
+      } overflow-hidden select-none mv-slide-down`}
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">

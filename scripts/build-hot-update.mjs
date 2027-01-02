@@ -319,7 +319,11 @@ async function main() {
   if (!args.skipBuild) {
     console.log('▶ 正在执行 npm run build…')
     const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm'
-    const res = spawnSync(npmCmd, ['run', 'build'], { cwd: ROOT, stdio: 'inherit' })
+    const res = spawnSync(npmCmd, ['run', 'build'], {
+      cwd: ROOT,
+      stdio: 'inherit',
+      shell: process.platform === 'win32'
+    })
     if (res.status !== 0) {
       throw new Error(`npm run build 失败 (exit ${res.status})`)
     }

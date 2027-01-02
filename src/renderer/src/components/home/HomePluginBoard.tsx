@@ -697,7 +697,7 @@ export const HomePluginBoard = memo(function HomePluginBoard({
           <Button
             variant="link"
             size="sm"
-            className="mv-home-plugin-center h-7 px-1.5 -mr-1.5 gap-1"
+            className="mv-home-plugin-center h-7 px-1.5 gap-1"
             data-guide-target="home-plugin-center"
             onClick={onOpenPluginCenter}
             onPointerEnter={(event) => {

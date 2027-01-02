@@ -842,9 +842,25 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       const draggedNoteIds = resolveDraggedNoteIds(e)
       const primaryNoteId = draggedNoteIds[0] || e.dataTransfer.getData('application/x-markvault-note')
       const files = Array.from(e.dataTransfer.files)
-      const effectivePosition: FolderDropPosition =
+      let effectivePosition: FolderDropPosition =
         explicitPosition ??
         (dropTarget?.kind === 'folder' && dropTarget.id === folderId ? dropTarget.position : 'inside')
+      if (
+        !explicitPosition &&
+        folderId &&
+        files.length === 0 &&
+        (draggedFolderId || draggedNoteIds.length > 0 || primaryNoteId) &&
+        e.currentTarget instanceof HTMLElement
+      ) {
+        const rect = e.currentTarget.getBoundingClientRect()
+        if (rect.height > 0) {
+          effectivePosition = resolveDropPosition(
+            e.clientY - rect.top,
+            rect.height,
+            Boolean(onMoveFolder)
+          )
+        }
+      }
       clearDragState()
 
       if (draggedFolderId) {
@@ -1639,7 +1655,10 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       </span>
                     </button>
 
-                    <div className="absolute right-1 top-1/2 -translate-y-1/2 z-10 flex items-center gap-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto rounded-md bg-elevated border border-separator shadow-xs p-0.5 transition-opacity duration-[var(--mv-dur-fast)]">
+                    <div
+                      data-custom-bg-solid="true"
+                      className="absolute right-1 top-1/2 -translate-y-1/2 z-10 flex items-center gap-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto rounded-md bg-elevated border border-separator shadow-xs p-0.5 transition-opacity duration-[var(--mv-dur-fast)]"
+                    >
                       <IconButton
                         size="xs"
                         type="button"
