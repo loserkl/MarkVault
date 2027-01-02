@@ -61,6 +61,7 @@ import {
   SatinDrawer
 } from '../ui'
 import { ContentZoomControls } from './ContentZoomControls'
+import { MainWindowMaximizeButton } from './MainWindowMaximizeButton'
 import { EditorHeader, type EditorViewMode } from './editor/EditorHeader'
 import { LockedNoteView } from './NoteLockModals'
 import { PluginToolbarMenu } from './editor/PluginToolbarMenu'
@@ -2823,7 +2824,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             <Button size="xs" variant="plain" onClick={handleToggleTypewriterQuiet} pressed={typewriterMode} icon={<AlignVerticalJustifyCenter size={14} strokeWidth={1.75} />}>打字机滚动</Button>
             <Button size="xs" variant="plain" onClick={onToggleFocus} title="退出专注" shortcut="Mod+Shift+Enter" icon={<Minimize2 size={14} strokeWidth={1.75} />}>退出专注</Button>
           </div>
-          <ContentZoomControls label="笔记内容缩放" preference="docZoom" onBeforeChange={captureCurrentScrollRatio} />
+          <div className="mv-focus-strip-right titlebar-no-drag">
+            <ContentZoomControls label="笔记内容缩放" preference="docZoom" onBeforeChange={captureCurrentScrollRatio} />
+            <MainWindowMaximizeButton />
+          </div>
         </div>
       )}
       <EditorHeader

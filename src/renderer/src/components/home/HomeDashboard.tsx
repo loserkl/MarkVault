@@ -59,6 +59,7 @@ import { CONTENT_ZOOM, usePref } from '../../utils/prefs'
 import { formatRelativeTime } from '../../utils/format'
 import { resolveTagColor } from '../../utils/tagColor'
 import { ContentZoomControls } from '../ContentZoomControls'
+import { MainWindowMaximizeButton } from '../MainWindowMaximizeButton'
 import { NoteMenuItems, type NoteMenuContext } from '../NoteMenu'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
 import { Heatmap } from './Heatmap'
@@ -796,6 +797,7 @@ export const HomeDashboard = memo(function HomeDashboard({
           </IconButton>
           {statusControls}
           <ContentZoomControls label="首页内容缩放" preference="homeZoom" />
+          <MainWindowMaximizeButton />
         </div>
       </div>
 

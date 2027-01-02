@@ -614,6 +614,26 @@
   color: var(--mv-fill-accent);
 }
 
+.mv-window-max-btn {
+  border: 1px solid var(--mv-separator);
+  border-radius: var(--mv-radius-md);
+  background: var(--mv-bg-elevated);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-control);
+  transition:
+    border-color var(--mv-dur-fast) var(--mv-ease-out),
+    background-color var(--mv-dur-fast) var(--mv-ease-out),
+    color var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.mv-window-max-btn:hover {
+  border-color: var(--mv-separator-strong);
+  background: var(--mv-bg-subtle);
+}
+
+.mv-window-max-btn:active {
+  background: var(--mv-bg-subtle-hover);
+}
+
 .mv-toolbar .mv-editor-action {
   width: auto;
   gap: 5px;
@@ -1765,9 +1785,12 @@ textarea.mv-document-title {
   transition: opacity var(--mv-dur-base) var(--mv-ease-out);
 }
 
-.mv-focus-strip > .mv-content-zoom {
+.mv-focus-strip > .mv-focus-strip-right {
   grid-column: 3;
   justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .mv-workspace[data-focus="true"] .mv-toolbar {

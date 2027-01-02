@@ -68,6 +68,7 @@ import {
   useConfirm
 } from '../../ui'
 import { PluginIcon } from '../PluginIcon'
+import { MainWindowMaximizeButton } from '../MainWindowMaximizeButton'
 import { useStickyChatScroll } from '../../hooks/useStickyChatScroll'
 import { AiScrollToBottomPill } from './AiScrollToBottomPill'
 import { AI_PROMPTS_ZH } from '@shared/ai/prompts'
@@ -1149,6 +1150,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
           >
             设置
           </Button>
+          <MainWindowMaximizeButton />
         </div>
       </header>
 

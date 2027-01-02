@@ -406,6 +406,8 @@ const offlineAppPreviewCache = new Map<string, string>()
 let mainWindow: BrowserWindow | null = null
 let hasCreatedMainWindowOnce = false
 let mainWindowNeedsInitialMaximize = false
+let mainWindowRestoreBounds: Electron.Rectangle | null = null
+let lastSentMainWindowMaximized: boolean | null = null
 let widgetWindow: BrowserWindow | null = null
 let widgetContentPainted = false
 let widgetRevealed = false
@@ -8037,10 +8039,51 @@ function buildAppMenu(): void {
   Menu.setApplicationMenu(menu)
 }
 
+function isMainWindowExpanded(win: BrowserWindow): boolean {
+  return win.isFullScreen() || win.isMaximized()
+}
+
+function isMeaningfullySmallerThanWorkArea(
+  rect: Electron.Rectangle,
+  workArea: Electron.Rectangle
+): boolean {
+  return rect.width < workArea.width - 36 || rect.height < workArea.height - 36
+}
+
+function computeMainWindowRestoreBounds(win: BrowserWindow): Electron.Rectangle {
+  const workArea = screen.getDisplayMatching(win.getBounds()).workArea
+  if (mainWindowRestoreBounds && isMeaningfullySmallerThanWorkArea(mainWindowRestoreBounds, workArea)) {
+    return fitWindowToWorkArea(
+      workArea,
+      { width: mainWindowRestoreBounds.width, height: mainWindowRestoreBounds.height },
+      { width: 720, height: 560 }
+    )
+  }
+  const width = Math.min(1200, Math.max(880, Math.round(workArea.width * 0.8)))
+  const height = Math.min(780, Math.max(600, Math.round(workArea.height * 0.82)))
+  return {
+    x: workArea.x + Math.round((workArea.width - width) / 2),
+    y: workArea.y + Math.round((workArea.height - height) / 2),
+    width,
+    height
+  }
+}
+
+function broadcastMainWindowMaximized(win: BrowserWindow, force = false): boolean {
+  const expanded = !win.isDestroyed() && isMainWindowExpanded(win)
+  if (!win.isDestroyed() && (force || lastSentMainWindowMaximized !== expanded)) {
+    lastSentMainWindowMaximized = expanded
+    win.webContents.send('app:window-maximized-changed', expanded)
+  }
+  return expanded
+}
+
 function createWindow(): void {
   const isProcessResume = hasCreatedMainWindowOnce
   hasCreatedMainWindowOnce = true
   mainWindowNeedsInitialMaximize = true
+  mainWindowRestoreBounds = null
+  lastSentMainWindowMaximized = null
   const isMac = process.platform === 'darwin'
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
   const bounds = fitWindowToWorkArea(display.workArea, { width: 1360, height: 860 }, { width: 720, height: 560 })
@@ -8098,6 +8141,39 @@ function createWindow(): void {
       mainWindow.show()
     }
     mainWindow.focus()
+    broadcastMainWindowMaximized(mainWindow, true)
+  })
+
+  mainWindow.on('maximize', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      broadcastMainWindowMaximized(mainWindow)
+    }
+  })
+  mainWindow.on('unmaximize', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      broadcastMainWindowMaximized(mainWindow)
+    }
+  })
+  mainWindow.on('enter-full-screen', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      broadcastMainWindowMaximized(mainWindow)
+    }
+  })
+  mainWindow.on('leave-full-screen', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      broadcastMainWindowMaximized(mainWindow)
+    }
+  })
+  mainWindow.on('resized', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    if (!isMainWindowExpanded(mainWindow)) {
+      const b = mainWindow.getBounds()
+      const wa = screen.getDisplayMatching(b).workArea
+      if (isMeaningfullySmallerThanWorkArea(b, wa)) {
+        mainWindowRestoreBounds = b
+      }
+    }
+    broadcastMainWindowMaximized(mainWindow)
   })
 
   mainWindow.on('focus', () => {
@@ -8154,6 +8230,8 @@ function createWindow(): void {
   })
   mainWindow.on('closed', () => {
     mainWindowNeedsInitialMaximize = false
+    mainWindowRestoreBounds = null
+    lastSentMainWindowMaximized = null
     screenshotService?.clearSubscribersForWebContents(mainWcId)
     clearClipboardSubscribersForWebContents(mainWcId)
     pluginWriteback.setActiveTarget(null, activeDb?.paths.root ?? null)
@@ -8396,6 +8474,40 @@ function registerIpcHandlers(): void {
   }
   // ==================== App & Vault ====================
   handle('app:get-config', () => configStore.getAppConfig())
+  handle('app:get-window-maximized', (e) => {
+    if (!mainWindow || mainWindow.isDestroyed() || e.sender !== mainWindow.webContents) {
+      return false
+    }
+    return isMainWindowExpanded(mainWindow) || mainWindowNeedsInitialMaximize
+  })
+  handle('app:toggle-window-maximize', (e) => {
+    if (!mainWindow || mainWindow.isDestroyed() || e.sender !== mainWindow.webContents) {
+      return false
+    }
+    if (mainWindow.isFullScreen()) {
+      mainWindow.setFullScreen(false)
+      return false
+    }
+    if (mainWindow.isMaximized()) {
+      const target = computeMainWindowRestoreBounds(mainWindow)
+      mainWindow.unmaximize()
+      const current = mainWindow.getBounds()
+      const wa = screen.getDisplayMatching(current).workArea
+      if (!isMeaningfullySmallerThanWorkArea(current, wa)) {
+        mainWindow.setBounds(target, true)
+      }
+      broadcastMainWindowMaximized(mainWindow, true)
+      return false
+    }
+    const current = mainWindow.getBounds()
+    const wa = screen.getDisplayMatching(current).workArea
+    if (isMeaningfullySmallerThanWorkArea(current, wa)) {
+      mainWindowRestoreBounds = current
+    }
+    mainWindow.maximize()
+    broadcastMainWindowMaximized(mainWindow, true)
+    return true
+  })
 
   handle('app:set-theme', (_e, theme: ThemeMode) => {
     configStore.setTheme(theme)

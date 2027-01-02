@@ -378,6 +378,14 @@ export const api = {
 
   // App & Vault
   getAppConfig: (): Promise<AppConfig> => ipcRenderer.invoke('app:get-config'),
+  getMainWindowMaximized: (): Promise<boolean> => ipcRenderer.invoke('app:get-window-maximized'),
+  toggleMainWindowMaximize: (): Promise<boolean> => ipcRenderer.invoke('app:toggle-window-maximize'),
+  onMainWindowMaximizedChanged: (callback: (maximized: boolean) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, maximized: boolean) =>
+      callback(Boolean(maximized))
+    ipcRenderer.on('app:window-maximized-changed', handler)
+    return () => ipcRenderer.removeListener('app:window-maximized-changed', handler)
+  },
   getMemoryPolicy: (): Promise<MemoryPolicy> => ipcRenderer.invoke('app:get-memory-policy'),
   getMemoryWorkingSetBytes: (): Promise<number> => ipcRenderer.invoke('app:get-memory-working-set'),
   getMemoryObservations: (): Promise<{

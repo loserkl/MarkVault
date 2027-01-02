@@ -65,6 +65,7 @@ import {
   type MarkdownEditorHandle
 } from './components/MarkdownEditor'
 import { ContentZoomControls } from './components/ContentZoomControls'
+import { MainWindowMaximizeButton } from './components/MainWindowMaximizeButton'
 import { NoteTabsBar, type OpenNoteTab } from './components/NoteTabsBar'
 import { ImportProgressCard } from './components/ImportProgressCard'
 import { QuickSearchModal, type PaletteCommandItem } from './components/QuickSearchModal'
@@ -4218,6 +4219,7 @@ export default function App() {
                 onBeforeChange={() => editorHandleRef.current?.captureScrollRatio()}
               />
             )}
+            <MainWindowMaximizeButton />
           </>
         }
         getNoteMenu={getTabNoteMenuCb}

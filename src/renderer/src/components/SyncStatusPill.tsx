@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from 'react'
 import { CheckCircle2, ChevronRight, RefreshCw, TriangleAlert } from 'lucide-react'
 import type { SyncLog, SyncPhase, SyncStatus } from '@shared/types'
-import { formatDateTime, formatRelativeTime } from '../utils/format'
+import { formatDateTime } from '../utils/format'
 import { Button, Popover, Tooltip, Kbd, useToast } from '../ui'
 import { shortcut } from '../data/shortcuts'
 import { useVisibilityInterval } from '../hooks/useVisibilityInterval'
@@ -52,12 +52,7 @@ export const SyncStatusPill = React.memo(function SyncStatusPill({ status, toolt
   const [failed, setFailed] = useState(false)
   const toast = useToast()
 
-  const refreshIntervalMs =
-    !status.lastSyncedAt && status.state !== 'backoff'
-      ? null
-      : status.state === 'backoff'
-        ? 10_000
-        : 60_000
+  const refreshIntervalMs = status.state === 'backoff' ? 10_000 : null
   useVisibilityInterval(() => setNowMs(Date.now()), refreshIntervalMs)
   useEffect(() => {
     if (!anchor) return
@@ -85,7 +80,11 @@ export const SyncStatusPill = React.memo(function SyncStatusPill({ status, toolt
     : ['blocked', 'error'].includes(status.state) ? '需要处理'
     : status.state === 'paused' ? '已暂停'
     : status.state === 'pending' ? '有未同步的更改'
-    : status.lastSyncedAt ? `已同步 · ${formatRelativeTime(status.lastSyncedAt)}` : '已就绪'
+    : status.lastSyncedAt ? '已同步' : '已就绪'
+  const tooltipLabel =
+    status.lastSyncedAt && label === '已同步'
+      ? `已同步（上次 ${formatDateTime(status.lastSyncedAt)}）`
+      : label
   const dot = status.state === 'syncing' ? 'bg-accent mv-pulse-dot'
     : ['blocked', 'error', 'paused'].includes(status.state) ? 'bg-danger'
     : ['pending', 'backoff'].includes(status.state) ? 'bg-warning'
@@ -95,7 +94,7 @@ export const SyncStatusPill = React.memo(function SyncStatusPill({ status, toolt
     action()
   }
   return <>
-    <Tooltip label={label} side={tooltipSide}>
+    <Tooltip label={tooltipLabel} side={tooltipSide}>
       <Button variant="plain" size="xs" type="button" aria-label={`同步状态：${label}`} aria-expanded={!!anchor}
         className="min-w-0 px-1.5"
         onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>
