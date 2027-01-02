@@ -25,7 +25,7 @@ export const TextArea = React.forwardRef<
         if (typeof ref === 'function') ref(node)
         else if (ref) ref.current = node
       }}
-      className={`mv-field w-full min-h-16 px-3 py-2 rounded-md text-body bg-window text-primary placeholder:text-tertiary border border-separator-strong/90 focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-accent/15 select-text disabled:opacity-40 disabled:pointer-events-none ${
+      className={`mv-field w-full min-h-16 px-3 py-2 rounded-md text-body bg-window text-primary placeholder:text-tertiary border border-separator-strong/90 focus:border-accent focus:outline-none select-text disabled:opacity-40 disabled:pointer-events-none ${
         autoGrow ? 'resize-none max-h-32 overflow-y-auto' : ''
       } ${className}`}
     />
@@ -68,7 +68,7 @@ export const SearchField = React.forwardRef<
         value={value}
         onChange={(event) => onValueChange(event.target.value)}
         className={`w-full pl-8 ${rightPadClass} ${
-          error ? 'border-danger focus:border-danger focus:ring-danger/20' : ''
+          error ? 'border-danger focus:border-danger' : ''
         } ${inputTokens.join(' ')}`}
         onKeyDown={(event) => {
           props.onKeyDown?.(event)

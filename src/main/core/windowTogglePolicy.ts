@@ -167,6 +167,8 @@ export interface AuxWindowCloseContext {
   hasOtherVisibleNonBuriedOverlay: boolean
   /** True when another visible, non-minimized standalone plugin window exists (e.g. behind mainWindow). */
   hasOtherVisibleStandalonePlugin: boolean
+  /** True when another visible, non-minimized, non-buried standalone plugin stays on screen. */
+  hasOtherVisibleNonBuriedSiblingPlugin?: boolean
   selfFocused: boolean
 }
 
@@ -228,6 +230,16 @@ export function decideAuxWindowCloseAction(ctx: AuxWindowCloseContext): AuxWindo
         focusMainWindowFirst: false
       }
     }
+    if (ctx.hasOtherVisibleNonBuriedSiblingPlugin) {
+      return {
+        tuckBuriedUnpinnedPlugins: true,
+        hideMainWindowFirst,
+        hideAppBeforeWindowHide: false,
+        blurWindowBeforeHide: false,
+        reactivateExternalApp: false,
+        focusMainWindowFirst: false
+      }
+    }
     if (!ctx.hasOtherVisibleNonBuriedOverlay) {
       return {
         tuckBuriedUnpinnedPlugins: true,
@@ -252,7 +264,7 @@ export function decideAuxWindowCloseAction(ctx: AuxWindowCloseContext): AuxWindo
     tuckBuriedUnpinnedPlugins: true,
     hideMainWindowFirst: false,
     hideAppBeforeWindowHide: false,
-    blurWindowBeforeHide: true,
+    blurWindowBeforeHide: !ctx.hasOtherVisibleNonBuriedSiblingPlugin,
     reactivateExternalApp: false,
     focusMainWindowFirst: false
   }

@@ -163,7 +163,7 @@ export const DateField: React.FC<DateFieldProps> = ({
         onClick={() => setOpen((v) => !v)}
         className={`mv-field inline-flex items-center justify-between gap-2 ${
           label || !hasExplicitWidth ? 'w-full' : ''
-        } rounded-md bg-window border border-separator-strong/90 hover:border-separator-strong focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-accent/15 disabled:opacity-40 disabled:pointer-events-none tabular-nums text-left ${heightCls} ${
+        } rounded-md bg-window border border-separator-strong/90 hover:border-separator-strong focus:border-accent focus:outline-none disabled:opacity-40 disabled:pointer-events-none tabular-nums text-left ${heightCls} ${
           display.isPlaceholder ? 'text-tertiary' : 'text-primary'
         } ${label ? '' : className}`}
       >

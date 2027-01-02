@@ -431,7 +431,6 @@ html[data-custom-bg='on'] .mv-rich-code-body-clamped .mv-rich-code-gutter {
 
 .cm-search input.cm-textfield:focus {
   border-color: var(--mv-fill-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mv-fill-accent) 20%, transparent);
 }
 
 .cm-search button.cm-button {
@@ -2524,10 +2523,6 @@ html[data-custom-bg='on'] .mv-rich-code-body-clamped .mv-rich-code-gutter {
   border: 1px solid var(--mv-separator);
   border-radius: var(--mv-radius-xl);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
-  transition:
-    border-color var(--mv-dur-fast) var(--mv-ease-out),
-    box-shadow var(--mv-dur-base) var(--mv-ease-out),
-    background-color var(--mv-dur-fast) var(--mv-ease-out);
 }
 
 .dark .mv-codex-composer {
@@ -2538,8 +2533,7 @@ html[data-custom-bg='on'] .mv-rich-code-body-clamped .mv-rich-code-gutter {
   border-color: color-mix(in srgb, var(--mv-fill-accent) 46%, var(--mv-separator-strong));
   box-shadow:
     var(--mv-surface-sheen),
-    0 0 0 3px var(--mv-fill-accent-soft),
-    var(--mv-shadow-card-hover);
+    var(--mv-shadow-card);
 }
 
 .mv-codex-canvas {

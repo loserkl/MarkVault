@@ -3895,7 +3895,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             value={aiCfg.systemPrompt}
                             onChange={(e) => setAiCfg({ ...aiCfg, systemPrompt: e.target.value })}
                             placeholder="自定义回答风格…"
-                            className="w-full px-3 py-2 rounded-lg bg-window border border-separator text-footnote text-primary placeholder:text-tertiary focus:outline-none focus:border-accent/60 focus:ring-2 focus:ring-accent/15 resize-none leading-relaxed select-text"
+                            className="w-full px-3 py-2 rounded-lg bg-window border border-separator text-footnote text-primary placeholder:text-tertiary focus:outline-none focus:border-accent/60 resize-none leading-relaxed select-text"
                           />
                         </div>
                       </SettingsGroup>

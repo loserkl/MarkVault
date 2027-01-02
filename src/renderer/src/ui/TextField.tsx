@@ -2,7 +2,7 @@
 import React, { useMemo } from 'react'
 import { DropdownSelect, type DropdownOption } from './DropdownSelect'
 
-const fieldBaseClass = 'mv-field rounded-md bg-window text-primary placeholder:text-tertiary border focus:outline-none focus:ring-[3px] select-text disabled:opacity-40 disabled:pointer-events-none'
+const fieldBaseClass = 'mv-field rounded-md bg-window text-primary placeholder:text-tertiary border focus:outline-none select-text disabled:opacity-40 disabled:pointer-events-none'
 
 interface TextFieldProps extends React.InputHTMLAttributes<HTMLInputElement> {
   label?: string
@@ -27,8 +27,8 @@ export const TextField = React.forwardRef<HTMLInputElement, TextFieldProps>(func
   const borderClass = hasBorderColor
     ? ''
     : error
-      ? 'border-danger focus:border-danger focus:ring-danger/20'
-      : 'border-separator-strong/90 focus:border-accent focus:ring-accent/15'
+      ? 'border-danger focus:border-danger'
+      : 'border-separator-strong/90 focus:border-accent'
   const field = <input {...rest} id={inputId} ref={ref} aria-invalid={error ? true : rest['aria-invalid']}
     aria-describedby={error || hint ? `${inputId}-hint` : rest['aria-describedby']}
     className={`${fieldBaseClass} ${widthClass} ${heightClass} ${padClass} ${textClass} ${borderClass} ${className}`}/>

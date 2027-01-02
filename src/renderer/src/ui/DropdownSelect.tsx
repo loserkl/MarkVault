@@ -184,7 +184,7 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
       >
         {searchable && (
           <div className="px-1 pb-1.5 mb-1 border-b border-hairline">
-            <div className="flex items-center gap-1.5 h-7 px-2 rounded-md border border-separator bg-chrome text-tertiary focus-within:border-accent focus-within:bg-window focus-within:ring-2 focus-within:ring-accent/15 transition-colors">
+            <div className="flex items-center gap-1.5 h-7 px-2 rounded-md border border-separator bg-chrome text-tertiary focus-within:border-accent focus-within:bg-window">
               <Search
                 className="w-3.5 h-3.5 shrink-0 pointer-events-none"
                 strokeWidth={1.75}

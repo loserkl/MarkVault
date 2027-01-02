@@ -976,12 +976,10 @@
   background: var(--mv-bg-window);
   border: 1px solid var(--mv-separator-strong);
   box-shadow: var(--mv-shadow-inset);
-  transition: border-color 140ms var(--mv-ease-out), box-shadow 140ms var(--mv-ease-out);
 }
 
 .mv-sidebar-search:focus-within {
   border-color: var(--mv-fill-accent);
-  box-shadow: 0 0 0 3px var(--mv-fill-accent-soft);
 }
 
 .mv-sidebar-search input {
@@ -1501,7 +1499,6 @@ textarea.mv-document-title {
   padding-inline: 16px;
   border-bottom: 1px solid var(--mv-separator);
   background: var(--mv-bg-window);
-  transition: border-color 135ms var(--mv-ease-out);
 }
 
 .mv-palette-field:focus-within {
@@ -1691,7 +1688,6 @@ textarea.mv-document-title {
   padding: 0 10px;
   font-size: 13px;
   outline: none;
-  transition: border-color var(--mv-dur-fast) var(--mv-ease-out), box-shadow var(--mv-dur-fast) var(--mv-ease-out);
 }
 
 .mv-pref-input::placeholder {
@@ -1700,7 +1696,6 @@ textarea.mv-document-title {
 
 .mv-pref-input:focus {
   border-color: var(--mv-fill-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mv-fill-accent) 20%, transparent);
 }
 
 .mv-theme-options {

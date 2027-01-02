@@ -134,10 +134,10 @@ export const WebToolFindBar: React.FC<WebToolFindBarProps> = ({
       className="flex-1 min-w-0 flex items-center gap-1.5 text-caption"
     >
       <div
-        className={`flex-1 min-w-0 h-6 pl-2 pr-1 rounded-md border bg-window flex items-center gap-1 transition-colors ${
+        className={`flex-1 min-w-0 h-6 pl-2 pr-1 rounded-md border bg-window flex items-center gap-1 ${
           hasError
-            ? 'border-danger/70 focus-within:ring-2 focus-within:ring-danger/15'
-            : 'border-separator-strong/80 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/15'
+            ? 'border-danger/70'
+            : 'border-separator-strong/80 focus-within:border-accent'
         }`}
       >
         <Search className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />

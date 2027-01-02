@@ -85,7 +85,7 @@ export const AiHubChatComposer: React.FC<AiHubChatComposerProps> = ({
         }}
       />
       <div className="max-w-3xl mx-auto">
-        <div className="mv-codex-composer rounded-xl px-3.5 pt-2.5 pb-2 transition-shadow space-y-1.5">
+        <div className="mv-codex-composer rounded-xl px-3.5 pt-2.5 pb-2 space-y-1.5">
           {pendingImage && (
             <div className="flex items-center gap-2">
               <div className="inline-flex items-center gap-2 px-2 py-1 rounded-sm bg-subtle border border-hairline text-caption text-primary max-w-full">

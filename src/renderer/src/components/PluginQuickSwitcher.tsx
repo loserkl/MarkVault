@@ -210,7 +210,7 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
         >
           {menuPlugins.length > 6 && (
             <div className="px-2 pt-1.5 pb-1">
-              <div className="flex items-center gap-1.5 h-7 px-2 rounded-md border border-separator bg-chrome text-tertiary focus-within:border-accent focus-within:bg-window focus-within:ring-2 focus-within:ring-accent/15 transition-colors">
+              <div className="flex items-center gap-1.5 h-7 px-2 rounded-md border border-separator bg-chrome text-tertiary focus-within:border-accent focus-within:bg-window">
                 <Search className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                 <input
                   type="text"

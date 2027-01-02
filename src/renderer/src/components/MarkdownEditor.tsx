@@ -2588,7 +2588,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                       }
                     }}
                     placeholder="选择或新建标签"
-                    className="h-6 w-28 px-2 text-caption rounded-sm border border-accent bg-window text-primary focus:outline-none focus:ring-2 focus:ring-accent/20 select-text"
+                    className="h-6 w-28 px-2 text-caption rounded-sm border border-accent bg-window text-primary focus:outline-none select-text"
                   />
                   {tagPickerOptions.length > 0 && (
                     <div

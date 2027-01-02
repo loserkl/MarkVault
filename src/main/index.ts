@@ -2152,6 +2152,7 @@ function hideStandalonePluginWindow(
     mainWindowFocused: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()),
     hasOtherVisibleNonBuriedOverlay: hasVisibleNonBuriedAuxOverlay(win),
     hasOtherVisibleStandalonePlugin: hasOtherVisibleStandalonePlugin(win),
+    hasOtherVisibleNonBuriedSiblingPlugin: hasVisibleNonBuriedStandalonePlugin(win),
     selfFocused: win.isFocused()
   })
 
@@ -2308,6 +2309,7 @@ function destroyStandalonePluginWindow(
       mainWindowFocused: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()),
       hasOtherVisibleNonBuriedOverlay: hasVisibleNonBuriedAuxOverlay(win),
       hasOtherVisibleStandalonePlugin: hasOtherVisibleStandalonePlugin(win),
+      hasOtherVisibleNonBuriedSiblingPlugin: hasVisibleNonBuriedStandalonePlugin(win),
       selfFocused: win.isFocused()
     })
     beginStandalonePluginTransitionGuard()
@@ -3263,6 +3265,26 @@ function hasOtherVisibleStandalonePlugin(excludeWin?: BrowserWindow): boolean {
     if (
       entry.win === excludeWin ||
       entry.hidden ||
+      entry.win.isDestroyed() ||
+      !entry.win.isVisible() ||
+      entry.win.isMinimized()
+    ) {
+      continue
+    }
+    return true
+  }
+  return false
+}
+
+function hasVisibleNonBuriedStandalonePlugin(excludeWin?: BrowserWindow): boolean {
+  for (const entry of standalonePluginWindows.values()) {
+    if (
+      entry.win === excludeWin ||
+      entry.hidden ||
+      entry.suspendedByIsolation ||
+      entry.buriedBehindExternalApp ||
+      entry.pluginId === WARM_STANDBY_PLUGIN_ID ||
+      entry.pluginId === 'builtin.clipboard-history' ||
       entry.win.isDestroyed() ||
       !entry.win.isVisible() ||
       entry.win.isMinimized()
@@ -6935,6 +6957,7 @@ function closeWidgetWindow(options?: { triggeredByBlur?: boolean }): WidgetState
       mainWindowFocused: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()),
       hasOtherVisibleNonBuriedOverlay: hasVisibleNonBuriedAuxOverlay(win),
       hasOtherVisibleStandalonePlugin: hasOtherVisibleStandalonePlugin(win),
+      hasOtherVisibleNonBuriedSiblingPlugin: hasVisibleNonBuriedStandalonePlugin(win),
       selfFocused: win.isFocused()
     })
 

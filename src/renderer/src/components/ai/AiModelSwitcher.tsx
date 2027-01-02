@@ -339,7 +339,7 @@ export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
 
           {totalModelCount >= 5 && (
             <div className="px-1.5 pt-1 pb-1.5">
-              <div className="flex items-center gap-1.5 px-2 h-7 rounded-lg border border-separator bg-window focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/15 transition-[border-color,box-shadow]">
+              <div className="flex items-center gap-1.5 px-2 h-7 rounded-lg border border-separator bg-window focus-within:border-accent">
                 <Search className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
                 <input
                   type="text"

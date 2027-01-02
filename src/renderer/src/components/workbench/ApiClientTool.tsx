@@ -1762,7 +1762,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
 
           {/* Unified Postman/Apifox URL Capsule Bar */}
           <div className="w-full flex flex-wrap items-center gap-2 min-w-0">
-            <div className="flex-1 min-w-[240px] flex items-center rounded-lg border border-separator-strong bg-window shadow-xs focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/15 transition-colors duration-[var(--mv-dur-fast)] overflow-hidden">
+            <div className="flex-1 min-w-[240px] flex items-center rounded-lg border border-separator-strong bg-window shadow-xs focus-within:border-accent overflow-hidden">
               <div className="w-[100px] shrink-0 border-r border-separator/70 bg-subtle/40">
                 <Select
                   ariaLabel="请求方法"

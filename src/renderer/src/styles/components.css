@@ -229,10 +229,6 @@
 
 .mv-field {
   box-shadow: var(--mv-shadow-inset);
-  transition:
-    border-color var(--mv-dur-fast) var(--mv-ease-out),
-    background-color var(--mv-dur-fast) var(--mv-ease-out),
-    box-shadow var(--mv-dur-fast) var(--mv-ease-out);
 }
 .mv-field:hover:not(:disabled):not(:focus) {
   border-color: var(--mv-separator-strong);
@@ -322,9 +318,6 @@ html[data-orb='true'], html[data-orb='true'] body, html[data-orb='true'] #root, 
 .mv-card.mv-widget-capture {
   padding: 10px;
   border-radius: var(--mv-radius-xl);
-  transition:
-    border-color var(--mv-dur-fast) var(--mv-ease-out),
-    box-shadow var(--mv-dur-fast) var(--mv-ease-out);
 }
 .mv-card.mv-widget-capture:focus-within {
   border-color: color-mix(in srgb, var(--mv-fill-accent) 45%, var(--mv-separator-strong));
