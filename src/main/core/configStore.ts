@@ -82,6 +82,56 @@ function normalizeFloatingAutoCloseSeconds(raw: unknown): number {
   return DEFAULT_FLOATING_AUTO_CLOSE_SECONDS
 }
 
+export interface PersistedPluginWindowPref {
+  width?: number
+  height?: number
+  maximized?: boolean
+  updatedAt: number
+}
+
+export const MAX_PERSISTED_PLUGIN_WINDOW_PREFS = 120
+const PLUGIN_WINDOW_MIN_DIM = 240
+const PLUGIN_WINDOW_MAX_DIM = 8192
+const WARM_STANDBY_PLUGIN_ID = '__warm-standby__'
+
+function sanitizePluginWindowPrefs(raw: unknown): Record<string, PersistedPluginWindowPref> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const entries: Array<[string, PersistedPluginWindowPref]> = []
+  for (const [rawKey, value] of Object.entries(raw as Record<string, unknown>)) {
+    const key = rawKey.trim()
+    if (!key || key === WARM_STANDBY_PLUGIN_ID || key.length > 120) continue
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue
+    const obj = value as Partial<PersistedPluginWindowPref>
+    const pref: PersistedPluginWindowPref = {
+      updatedAt:
+        typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) && obj.updatedAt >= 0
+          ? Math.round(obj.updatedAt)
+          : 0
+    }
+    const rawW = typeof obj.width === 'number' && Number.isFinite(obj.width) ? Math.round(obj.width) : NaN
+    const rawH = typeof obj.height === 'number' && Number.isFinite(obj.height) ? Math.round(obj.height) : NaN
+    if (
+      rawW >= PLUGIN_WINDOW_MIN_DIM &&
+      rawW <= PLUGIN_WINDOW_MAX_DIM &&
+      rawH >= PLUGIN_WINDOW_MIN_DIM &&
+      rawH <= PLUGIN_WINDOW_MAX_DIM
+    ) {
+      pref.width = rawW
+      pref.height = rawH
+    }
+    if (typeof obj.maximized === 'boolean') {
+      pref.maximized = obj.maximized
+    }
+    if (pref.width === undefined && pref.maximized === undefined) continue
+    entries.push([key, pref])
+  }
+  if (entries.length > MAX_PERSISTED_PLUGIN_WINDOW_PREFS) {
+    entries.sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+    entries.length = MAX_PERSISTED_PLUGIN_WINDOW_PREFS
+  }
+  return Object.fromEntries(entries)
+}
+
 export interface HistoryRetentionConfig {
   screenshotMaxItems: number
   screenshotMaxBytes: number
@@ -256,6 +306,7 @@ interface PersistedAppConfig {
   webToolCredentials?: PersistedWebToolCredential[]
   webToolZoomFactors?: Record<string, number>
   webToolBookmarks?: Record<string, WebToolBookmarkItem[]>
+  pluginWindowPrefs?: Record<string, PersistedPluginWindowPref>
   historyRetention?: HistoryRetentionConfig
   updatePrefs?: UpdatePreferences
   privacyNetwork?: PrivacyNetworkConfig
@@ -622,6 +673,7 @@ export class ConfigStore {
           webhookChannels: sanitizePersistedWebhookChannels(parsed.webhookChannels),
           webToolZoomFactors: sanitizeWebToolZoomFactors(parsed.webToolZoomFactors),
           webToolBookmarks: sanitizeWebToolBookmarks(parsed.webToolBookmarks),
+          pluginWindowPrefs: sanitizePluginWindowPrefs(parsed.pluginWindowPrefs),
           recentVaults: Array.isArray(parsed.recentVaults) ? parsed.recentVaults : [],
           vaultGitConfigs: parsed.vaultGitConfigs || {}
         },
@@ -1211,6 +1263,72 @@ export class ConfigStore {
     }
     this.save()
     return this.getWidgetBounds()
+  }
+
+  public getPluginWindowPrefs(): Record<string, PersistedPluginWindowPref> {
+    const raw = this.data.pluginWindowPrefs ?? {}
+    const out: Record<string, PersistedPluginWindowPref> = {}
+    for (const [id, pref] of Object.entries(raw)) {
+      out[id] = { ...pref }
+    }
+    return out
+  }
+
+  public updatePluginWindowPrefsBatch(
+    changes: Record<string, Partial<Omit<PersistedPluginWindowPref, 'updatedAt'>> | null>
+  ): boolean {
+    const next: Record<string, PersistedPluginWindowPref> = {
+      ...(this.data.pluginWindowPrefs ?? {})
+    }
+    let changed = false
+    const now = Date.now()
+    for (const [rawKey, patch] of Object.entries(changes)) {
+      const key = rawKey.trim()
+      if (!key || key === WARM_STANDBY_PLUGIN_ID || key.length > 120) continue
+      const prev = next[key]
+      if (patch === null) {
+        if (prev !== undefined) {
+          delete next[key]
+          changed = true
+        }
+        continue
+      }
+      if (!patch || typeof patch !== 'object') continue
+      let nextW = prev?.width
+      let nextH = prev?.height
+      if (patch.width !== undefined || patch.height !== undefined) {
+        const w = typeof patch.width === 'number' && Number.isFinite(patch.width) ? Math.round(patch.width) : NaN
+        const h = typeof patch.height === 'number' && Number.isFinite(patch.height) ? Math.round(patch.height) : NaN
+        if (
+          w >= PLUGIN_WINDOW_MIN_DIM &&
+          w <= PLUGIN_WINDOW_MAX_DIM &&
+          h >= PLUGIN_WINDOW_MIN_DIM &&
+          h <= PLUGIN_WINDOW_MAX_DIM
+        ) {
+          nextW = w
+          nextH = h
+        }
+      }
+      const nextMax = typeof patch.maximized === 'boolean' ? patch.maximized : prev?.maximized
+      if (nextW === undefined && nextMax === undefined) continue
+      if (prev && prev.width === nextW && prev.height === nextH && prev.maximized === nextMax) {
+        continue
+      }
+      const merged: PersistedPluginWindowPref = { updatedAt: now }
+      if (nextW !== undefined && nextH !== undefined) {
+        merged.width = nextW
+        merged.height = nextH
+      }
+      if (nextMax !== undefined) {
+        merged.maximized = nextMax
+      }
+      next[key] = merged
+      changed = true
+    }
+    if (!changed) return false
+    this.data.pluginWindowPrefs = sanitizePluginWindowPrefs(next)
+    this.save()
+    return true
   }
 
   public getNotificationPreferences(): NotificationPreferences {

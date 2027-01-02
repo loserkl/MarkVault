@@ -146,6 +146,7 @@ import {
   ConfigStore,
   describeUnavailableSecretStorage,
   isExecutableReplacedOnDisk,
+  type PersistedPluginWindowPref,
   type SecretCryptoAdapter
 } from './core/configStore'
 import {
@@ -1241,6 +1242,84 @@ function resolveStandalonePluginLabel(pluginId: string): string {
 
 const preferredPluginWindowSizes = new Map<string, { width: number; height: number }>()
 const preferredPluginWindowMaximized = new Map<string, boolean>()
+const PLUGIN_WINDOW_PREFS_SAVE_DEBOUNCE_MS = 450
+const pendingPluginWindowPrefPatches = new Map<
+  string,
+  Partial<Omit<PersistedPluginWindowPref, 'updatedAt'>> | null
+>()
+let pluginWindowPrefsSaveTimer: ReturnType<typeof setTimeout> | null = null
+
+function hydratePluginWindowPreferences(): void {
+  if (!configStore) return
+  const saved = configStore.getPluginWindowPrefs()
+  for (const [pluginId, pref] of Object.entries(saved)) {
+    if (!pluginId || pluginId === WARM_STANDBY_PLUGIN_ID) continue
+    if (typeof pref.width === 'number' && typeof pref.height === 'number') {
+      preferredPluginWindowSizes.set(pluginId, { width: pref.width, height: pref.height })
+    }
+    if (typeof pref.maximized === 'boolean') {
+      preferredPluginWindowMaximized.set(pluginId, pref.maximized)
+    }
+  }
+}
+
+function flushPendingPluginWindowPrefs(): void {
+  if (pluginWindowPrefsSaveTimer) {
+    clearTimeout(pluginWindowPrefsSaveTimer)
+    pluginWindowPrefsSaveTimer = null
+  }
+  if (pendingPluginWindowPrefPatches.size === 0 || !configStore) return
+  const batch: Record<string, Partial<Omit<PersistedPluginWindowPref, 'updatedAt'>> | null> = {}
+  for (const [id, patch] of pendingPluginWindowPrefPatches.entries()) {
+    batch[id] = patch
+  }
+  pendingPluginWindowPrefPatches.clear()
+  try {
+    configStore.updatePluginWindowPrefsBatch(batch)
+  } catch (err) {
+    console.error('[plugin-window-prefs] Failed to persist window preferences:', err)
+  }
+}
+
+function schedulePluginWindowPrefPersist(
+  pluginId: string,
+  patch: Partial<Omit<PersistedPluginWindowPref, 'updatedAt'>> | null
+): void {
+  if (!pluginId || pluginId === WARM_STANDBY_PLUGIN_ID) return
+  if (patch === null) {
+    pendingPluginWindowPrefPatches.set(pluginId, null)
+  } else {
+    const prev = pendingPluginWindowPrefPatches.get(pluginId)
+    pendingPluginWindowPrefPatches.set(pluginId, prev ? { ...prev, ...patch } : { ...patch })
+  }
+  if (pluginWindowPrefsSaveTimer) {
+    clearTimeout(pluginWindowPrefsSaveTimer)
+  }
+  pluginWindowPrefsSaveTimer = setTimeout(() => {
+    pluginWindowPrefsSaveTimer = null
+    flushPendingPluginWindowPrefs()
+  }, PLUGIN_WINDOW_PREFS_SAVE_DEBOUNCE_MS)
+  pluginWindowPrefsSaveTimer.unref?.()
+}
+
+function rememberPluginWindowSize(pluginId: string, width: number, height: number): void {
+  if (!pluginId || pluginId === WARM_STANDBY_PLUGIN_ID) return
+  const w = Math.round(width)
+  const h = Math.round(height)
+  const minimum = getStandalonePluginMinSize(pluginId)
+  if (w < minimum.width || h < minimum.height || w > 8192 || h > 8192) return
+  const prev = preferredPluginWindowSizes.get(pluginId)
+  if (prev && prev.width === w && prev.height === h) return
+  preferredPluginWindowSizes.set(pluginId, { width: w, height: h })
+  schedulePluginWindowPrefPersist(pluginId, { width: w, height: h })
+}
+
+function rememberPluginWindowMaximized(pluginId: string, maximized: boolean): void {
+  if (!pluginId || pluginId === WARM_STANDBY_PLUGIN_ID) return
+  if (preferredPluginWindowMaximized.get(pluginId) === maximized) return
+  preferredPluginWindowMaximized.set(pluginId, maximized)
+  schedulePluginWindowPrefPersist(pluginId, { maximized })
+}
 
 function resolveInitialPluginMaximized(pluginId: string): boolean {
   if (!pluginId || pluginId === WARM_STANDBY_PLUGIN_ID) return false
@@ -1265,7 +1344,8 @@ function computeStandalonePluginBounds(pluginId: string, popupSize?: { width: nu
   }
   const spec = STANDALONE_PLUGIN_WINDOW_SPECS[pluginId] ?? defaultWindowSpec
   if (spec.compactPopup) {
-    const { width, height, minWidth, minHeight } = fitWindowToWorkArea(wa, popupSize ?? spec.defaultSize, spec.minSize, 48)
+    const preferredPopup = popupSize ?? preferredPluginWindowSizes.get(pluginId) ?? spec.defaultSize
+    const { width, height, minWidth, minHeight } = fitWindowToWorkArea(wa, preferredPopup, spec.minSize, 48)
     const mx = Math.min(16, Math.floor((wa.width - width) / 2))
     const my = Math.min(16, Math.floor((wa.height - height) / 2))
     const x = Math.max(wa.x + mx, Math.min(wa.x + wa.width - width - mx, Math.round(cursor.x - width * 0.35)))
@@ -2573,31 +2653,59 @@ function createStandalonePluginEntry(
     if (
       win.isDestroyed() ||
       win.isMaximized() ||
+      win.isFullScreen() ||
       entry.hidden ||
-      entry.pluginId === WARM_STANDBY_PLUGIN_ID ||
-      entry.pluginId === 'builtin.clipboard-history'
+      !entry.revealed ||
+      entry.repositioningMaximize ||
+      entry.pluginId === WARM_STANDBY_PLUGIN_ID
     ) {
       return
     }
-    const { width, height } = win.getBounds()
-    const minimum = getStandalonePluginMinSize(entry.pluginId)
-    if (width >= minimum.width && height >= minimum.height) {
-      preferredPluginWindowSizes.set(entry.pluginId, { width, height })
+    const bounds = win.getBounds()
+    const workArea = screen.getDisplayMatching(bounds).workArea
+    if (!isMeaningfullySmallerThanWorkArea(bounds, workArea)) {
+      // User manually dragged edges to fill the display: remember maximized state without overwriting restore size.
+      rememberPluginWindowMaximized(entry.pluginId, true)
+      return
     }
+    rememberPluginWindowSize(entry.pluginId, bounds.width, bounds.height)
+    rememberPluginWindowMaximized(entry.pluginId, false)
   })
   win.on('maximize', () => {
     if (win.isDestroyed()) return
     if (!entry.repositioningMaximize && entry.revealed && entry.pluginId !== WARM_STANDBY_PLUGIN_ID) {
-      preferredPluginWindowMaximized.set(entry.pluginId, true)
+      rememberPluginWindowMaximized(entry.pluginId, true)
     }
     win.webContents.send('plugin-window:maximized-changed', true)
   })
   win.on('unmaximize', () => {
     if (win.isDestroyed()) return
     if (!entry.repositioningMaximize && entry.revealed && entry.pluginId !== WARM_STANDBY_PLUGIN_ID) {
-      preferredPluginWindowMaximized.set(entry.pluginId, false)
+      rememberPluginWindowMaximized(entry.pluginId, false)
+      if (!preferredPluginWindowSizes.has(entry.pluginId)) {
+        const bounds = win.getBounds()
+        const workArea = screen.getDisplayMatching(bounds).workArea
+        if (isMeaningfullySmallerThanWorkArea(bounds, workArea)) {
+          rememberPluginWindowSize(entry.pluginId, bounds.width, bounds.height)
+        }
+      }
     }
     win.webContents.send('plugin-window:maximized-changed', false)
+  })
+  win.on('enter-full-screen', () => {
+    if (win.isDestroyed()) return
+    if (!entry.repositioningMaximize && entry.revealed && entry.pluginId !== WARM_STANDBY_PLUGIN_ID) {
+      rememberPluginWindowMaximized(entry.pluginId, true)
+    }
+    win.webContents.send('plugin-window:maximized-changed', true)
+  })
+  win.on('leave-full-screen', () => {
+    if (win.isDestroyed()) return
+    const nextMax = win.isMaximized()
+    if (!entry.repositioningMaximize && entry.revealed && entry.pluginId !== WARM_STANDBY_PLUGIN_ID) {
+      rememberPluginWindowMaximized(entry.pluginId, nextMax)
+    }
+    win.webContents.send('plugin-window:maximized-changed', nextMax)
   })
   win.on('close', (event) => {
     if (isQuitting) return
@@ -2942,6 +3050,7 @@ function teardownPluginRuntime(pluginId: string, reason: 'disable' | 'uninstall'
   if (reason === 'uninstall') {
     preferredPluginWindowSizes.delete(windowId)
     preferredPluginWindowMaximized.delete(windowId)
+    schedulePluginWindowPrefPersist(windowId, null)
   }
   const cleanup = reason === 'uninstall'
     ? pluginRuntimeRegistry.notifyUninstalled(pluginId)
@@ -3137,6 +3246,7 @@ function openStandalonePluginWindow(
       deliverStandalonePluginInitialText(standby)
       deliverStandalonePluginHandoff(standby)
       standby.win.webContents.send('plugin-window:switch', pluginId, standby.revealRevision)
+      standby.win.webContents.send('plugin-window:maximized-changed', standby.pendingDefaultMaximize)
       deliverStandalonePluginEdit(standby)
     }
     revealStandalonePluginWindowIfReady(standby)
@@ -13461,9 +13571,39 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     if (!entry || entry.win.isDestroyed()) {
       return false
     }
+    if (entry.win.isFullScreen()) {
+      entry.win.setFullScreen(false)
+      return false
+    }
     if (entry.win.isMaximized()) {
       entry.win.unmaximize()
+      if (!entry.win.isDestroyed()) {
+        const current = entry.win.getBounds()
+        const workArea = screen.getDisplayMatching(current).workArea
+        if (!isMeaningfullySmallerThanWorkArea(current, workArea)) {
+          const spec = STANDALONE_PLUGIN_WINDOW_SPECS[entry.pluginId] ?? defaultWindowSpec
+          const restoreTarget = preferredPluginWindowSizes.get(entry.pluginId) ?? spec.defaultSize
+          const { minWidth, minHeight, ...bounds } = fitWindowToWorkArea(
+            workArea,
+            restoreTarget,
+            getStandalonePluginMinSize(entry.pluginId),
+            48
+          )
+          entry.win.setMinimumSize(minWidth, minHeight)
+          entry.win.setBounds(bounds, false)
+        }
+        if (entry.revealed && entry.pluginId !== WARM_STANDBY_PLUGIN_ID) {
+          rememberPluginWindowMaximized(entry.pluginId, false)
+        }
+      }
       return false
+    }
+    if (entry.revealed && entry.pluginId !== WARM_STANDBY_PLUGIN_ID) {
+      const current = entry.win.getBounds()
+      const workArea = screen.getDisplayMatching(current).workArea
+      if (isMeaningfullySmallerThanWorkArea(current, workArea)) {
+        rememberPluginWindowSize(entry.pluginId, current.width, current.height)
+      }
     }
     entry.win.maximize()
     return true
@@ -14318,6 +14458,7 @@ if (gotSingleInstanceLock) {
 app.whenReady().then(async () => {
   if (!gotSingleInstanceLock) return
   configStore = new ConfigStore(app.getPath('userData'), createOsCryptoAdapter())
+  hydratePluginWindowPreferences()
   networkGuard.setStrictOfflineMode(configStore.getPrivacyNetworkConfig().strictOfflineMode)
   networkGuard.installSessionGuard(session.defaultSession, 'renderer', {
     skipLoopback: !app.isPackaged
@@ -15454,6 +15595,7 @@ app.on('before-quit', (event) => {
       }
       closeFloatingAlertWindow()
       closeFloatingOrbWindow(false)
+      flushPendingPluginWindowPrefs()
       closeAllStandalonePluginWindows()
       await mcpBridgeService?.stop().catch(() => undefined)
       aiRuntime?.onVaultChanged()
