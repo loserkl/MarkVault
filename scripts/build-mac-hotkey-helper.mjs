@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import { execFileSync } from 'child_process'
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
 import { fileURLToPath } from 'url'
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const scriptFile = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(scriptFile)
 const root = path.resolve(__dirname, '..')
 
 if (process.platform !== 'darwin') {
@@ -23,32 +25,46 @@ if (!fs.existsSync(srcFile)) {
 
 fs.mkdirSync(outDir, { recursive: true })
 
-// Skip recompile when binary is already newer than source
-if (fs.existsSync(outBin)) {
-  const srcStat = fs.statSync(srcFile)
-  const binStat = fs.statSync(outBin)
-  if (binStat.mtimeMs >= srcStat.mtimeMs && binStat.size > 0) {
-    console.log(`[hotkey-helper] Up to date: ${path.relative(root, outBin)}`)
-    process.exit(0)
-  }
+// Skip recompile when binary is already newer than both source and this build script
+const existing = fs.statSync(outBin, { throwIfNoEntry: false })
+if (
+  existing?.size &&
+  existing.mtimeMs >= Math.max(fs.statSync(srcFile).mtimeMs, fs.statSync(scriptFile).mtimeMs)
+) {
+  console.log(`[hotkey-helper] Up to date: ${path.relative(root, outBin)}`)
+  process.exit(0)
 }
 
-console.log('[hotkey-helper] Compiling macOS CGEventTap helper with swiftc...')
-execFileSync(
-  'swiftc',
-  [
-    '-O',
-    '-framework',
-    'AppKit',
-    '-framework',
-    'CoreGraphics',
-    '-framework',
-    'ApplicationServices',
-    srcFile,
-    '-o',
-    outBin
-  ],
-  { stdio: 'inherit' }
-)
-fs.chmodSync(outBin, 0o755)
-console.log(`[hotkey-helper] Built: ${path.relative(root, outBin)}`)
+console.log('[hotkey-helper] Compiling universal (arm64 + x86_64) macOS CGEventTap helper...')
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'markvault-hotkey-tap-'))
+try {
+  const products = ['arm64', 'x86_64'].map((arch) => {
+    const product = path.join(tempDir, arch)
+    execFileSync(
+      'swiftc',
+      [
+        '-O',
+        '-module-cache-path',
+        path.join(tempDir, 'cache'),
+        '-target',
+        `${arch}-apple-macos12.0`,
+        '-framework',
+        'AppKit',
+        '-framework',
+        'CoreGraphics',
+        '-framework',
+        'ApplicationServices',
+        srcFile,
+        '-o',
+        product
+      ],
+      { stdio: 'inherit' }
+    )
+    return product
+  })
+  execFileSync('lipo', ['-create', ...products, '-output', outBin], { stdio: 'inherit' })
+  fs.chmodSync(outBin, 0o755)
+  console.log(`[hotkey-helper] Built universal binary: ${path.relative(root, outBin)}`)
+} finally {
+  fs.rmSync(tempDir, { recursive: true, force: true })
+}
