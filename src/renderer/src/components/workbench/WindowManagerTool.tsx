@@ -41,30 +41,49 @@ export default function WindowManagerTool(tool: WorkbenchToolProps) {
   const [dims, edit] = useState(['0', '0', '65', '100'])
   const [key, choose] = useState<LayoutKey>('left-half')
   const [binding, record] = useState('')
+  const [recordingShortcut, setRecordingShortcut] = useState(false)
+  const [centerDraft, setCenterDraft] = useState<number[] | null>(null)
   const [error, warn] = useState('')
   const ratio = dims.map((n) => (n.trim() ? Number(n) / 100 : NaN))
   const external = s?.trusted && s.target
   const own = trial || !external
   const count = Object.keys(s?.bindings ?? {}).length
+  const seqRef = useRef(0)
+  const activeRunsRef = useRef(0)
+  const mountedRef = useRef(true)
+  const centerPendingRef = useRef<number[] | null>(null)
+  const centerFlushingRef = useRef(false)
+  const centerTimerRef = useRef<number | null>(null)
   useEffect(() => {
+    mountedRef.current = true
     let disposed = false
-    const refresh = () =>
-      window.api
+    const refresh = () => {
+      const seq = ++seqRef.current
+      return window.api
         .windowLayout()
         .then((result) => {
-          if (!disposed) set(result)
+          if (!disposed && seq === seqRef.current) set(result)
         })
-        .catch(() => warn('窗口管理暂不可用'))
+        .catch(() => {
+          if (!disposed && seq === seqRef.current) warn('窗口管理暂不可用')
+        })
+    }
     void refresh()
     window.addEventListener('focus', refresh)
     return () => {
       disposed = true
+      mountedRef.current = false
+      seqRef.current += 1
       window.removeEventListener('focus', refresh)
     }
   }, [])
   const shortcutsPausedRef = useRef(false)
   useEffect(() => {
     return () => {
+      if (centerTimerRef.current !== null) {
+        window.clearTimeout(centerTimerRef.current)
+        centerTimerRef.current = null
+      }
       if (shortcutsPausedRef.current) {
         shortcutsPausedRef.current = false
         void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
@@ -72,26 +91,61 @@ export default function WindowManagerTool(tool: WorkbenchToolProps) {
     }
   }, [])
   useEffect(() => {
-    if (tab !== 2 && shortcutsPausedRef.current) {
-      shortcutsPausedRef.current = false
-      void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
+    if (tab !== 2) {
+      setRecordingShortcut(false)
+      if (shortcutsPausedRef.current) {
+        shortcutsPausedRef.current = false
+        void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
+      }
     }
   }, [tab])
   useEffect(() => record(s?.bindings[key] ?? ''), [key, s])
   async function run(action: LayoutAction) {
+    const seq = ++seqRef.current
+    activeRunsRef.current += 1
     wait(true)
     warn('')
     try {
-      set(await window.api.windowLayout(action))
+      const next = await window.api.windowLayout(action)
+      if (mountedRef.current && seq === seqRef.current) set(next)
       return true
     } catch (e) {
-      warn(e instanceof Error ? e.message.split('Error: ').pop()! : '暂时无法操作')
+      if (mountedRef.current) {
+        warn(e instanceof Error ? e.message.split('Error: ').pop()! : '暂时无法操作')
+      }
       return false
     } finally {
-      wait(false)
+      activeRunsRef.current = Math.max(0, activeRunsRef.current - 1)
+      if (mountedRef.current && activeRunsRef.current === 0) wait(false)
     }
   }
   const prefs = (patch: Partial<LayoutSettings>) => run({ type: 'settings', patch })
+  const flushCenter = async () => {
+    if (centerTimerRef.current !== null) {
+      window.clearTimeout(centerTimerRef.current)
+      centerTimerRef.current = null
+    }
+    if (centerFlushingRef.current) return
+    centerFlushingRef.current = true
+    try {
+      while (centerPendingRef.current) {
+        const nextCenter = centerPendingRef.current
+        centerPendingRef.current = null
+        await prefs({ center: nextCenter })
+      }
+    } finally {
+      centerFlushingRef.current = false
+      if (!centerPendingRef.current) setCenterDraft(null)
+    }
+  }
+  const scheduleCenterCommit = (nextCenter: number[]) => {
+    centerPendingRef.current = nextCenter
+    if (centerTimerRef.current !== null) window.clearTimeout(centerTimerRef.current)
+    centerTimerRef.current = window.setTimeout(() => {
+      centerTimerRef.current = null
+      void flushCenter()
+    }, 120)
+  }
   const apply = (key: LayoutKey | number) => run({ type: 'apply', key, own })
   const card = (label: string, action: LayoutKey | number, r: number[]) => (
     <button
@@ -211,7 +265,7 @@ export default function WindowManagerTool(tool: WorkbenchToolProps) {
             <section className="space-y-4 text-footnote">
               <h3 className="font-semibold">居中比例</h3>
               <div className="grid grid-cols-2 gap-3">
-                {s.center.map((n, i) => (
+                {(centerDraft ?? s.center).map((n, i) => (
                   <label key={i} className="flex items-center gap-2">
                     {i ? '高度' : '宽度'}
                     <input
@@ -221,9 +275,16 @@ export default function WindowManagerTool(tool: WorkbenchToolProps) {
                       className="flex-1"
                       value={Math.round(n * 100)}
                       onChange={(e) => {
-                        const center = s.center.slice()
+                        const center = (centerDraft ?? s.center).slice()
                         center[i] = Number(e.target.value) / 100
-                        void prefs({ center })
+                        setCenterDraft(center)
+                        scheduleCenterCommit(center)
+                      }}
+                      onPointerUp={() => {
+                        if (centerPendingRef.current) void flushCenter()
+                      }}
+                      onBlur={() => {
+                        if (centerPendingRef.current) void flushCenter()
                       }}
                     />
                     <span className="tabular-nums w-10">{Math.round(n * 100)}%</span>
@@ -271,9 +332,10 @@ export default function WindowManagerTool(tool: WorkbenchToolProps) {
                 <div className="flex items-center gap-3" key={i}>
                   <Preview ratio={c.ratio} />
                   <span className="flex-1 truncate">{c.name}</span>
-                  <Button onClick={() => apply(i)}>应用</Button>
+                  <Button disabled={busy} onClick={() => apply(i)}>应用</Button>
                   <IconButton
                     label="删除排布"
+                    disabled={busy}
                     onClick={() => prefs({ custom: s.custom.filter((_, j) => i !== j) })}
                   >
                     <Trash2 size={14} />
@@ -308,14 +370,17 @@ export default function WindowManagerTool(tool: WorkbenchToolProps) {
                 />
                 <TextField
                   aria-label="快捷键"
+                  data-hotkey-recording={recordingShortcut ? 'true' : undefined}
                   className="flex-1"
                   placeholder="按下组合键或输入 Control+Alt+Left"
                   value={binding}
                   onFocus={() => {
+                    setRecordingShortcut(true)
                     shortcutsPausedRef.current = true
                     void window.api.setGlobalShortcutsPaused(true).catch(() => undefined)
                   }}
                   onBlur={() => {
+                    setRecordingShortcut(false)
                     shortcutsPausedRef.current = false
                     void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
                   }}
@@ -333,6 +398,12 @@ export default function WindowManagerTool(tool: WorkbenchToolProps) {
                     record(accel)
                   }}
                   onKeyDown={(e) => {
+                    if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      e.currentTarget.blur()
+                      return
+                    }
                     if (!e.ctrlKey && !e.altKey && !e.metaKey && !/^F\d+$/.test(e.key)) return
                     const special = /^(Arrow(Left|Right|Up|Down)|Enter|Backspace)$/.test(e.key)
                     const accel = special

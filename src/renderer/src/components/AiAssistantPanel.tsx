@@ -1104,6 +1104,18 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const conversationPinnedRef = useRef<boolean>(conversationPinned)
   conversationPinnedRef.current = conversationPinned
   const flushDeltaRef = useRef<() => void>(() => undefined)
+  const sendingLockRef = useRef(false)
+  const convEpochRef = useRef(0)
+  const isNoteLockedRef = useRef(isNoteLocked)
+  isNoteLockedRef.current = isNoteLocked
+  const noteKindRef = useRef(note?.noteKind)
+  noteKindRef.current = note?.noteKind
+  const refreshConversationsRef = useRef(refreshConversations)
+  refreshConversationsRef.current = refreshConversations
+  const onClearPluginHandoffRef = useRef(onClearPluginHandoff)
+  onClearPluginHandoffRef.current = onClearPluginHandoff
+  const onClearSelectionRequestRef = useRef(onClearSelectionRequest)
+  onClearSelectionRequestRef.current = onClearSelectionRequest
 
   const persistCurrentConversation = useCallback(
     async (
@@ -1193,6 +1205,37 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       if (cfg.customPrompts && cfg.customPrompts.length > 0) {
         setCustomPrompts(cfg.customPrompts)
       }
+    })
+
+    const unsubContext = window.api.onAiContextInvalidated?.(() => {
+      convEpochRef.current += 1
+      clearBufferedDeltaRef.current()
+      if (activeReqIdRef.current) {
+        void window.api.abortAiChat(activeReqIdRef.current)
+        activeReqIdRef.current = null
+        activeAssistantIdRef.current = null
+        setStreamingReqId(null)
+      }
+      activeConversationIdRef.current = null
+      conversationTitleRef.current = ''
+      conversationPinnedRef.current = false
+      writeLastActiveConvId(null)
+      messagesRef.current = []
+      setMessages([])
+      setActiveConversationId(null)
+      setConversationTitle('')
+      setConversationPinned(false)
+      setConversationCreatedAt(Date.now())
+      setReferencedNotes([])
+      setStagedPluginHandoff(null)
+      onClearPluginHandoffRef.current?.()
+      onClearSelectionRequestRef.current?.()
+      setPendingImage(null)
+      setPendingOverLimit(null)
+      setMaterialNotice(null)
+      setEditingUserMsgId(null)
+      setHistoryAnchor(null)
+      void refreshConversationsRef.current()
     })
 
     let bufferedDelta = ''
@@ -1356,6 +1399,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       bufferedReasoning = ''
       window.removeEventListener('beforeunload', onBeforeUnload)
       unsubCfg()
+      unsubContext?.()
       unsubStream()
       if (activeReqIdRef.current) {
         void window.api.abortAiChat(activeReqIdRef.current)
@@ -1367,6 +1411,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   // Protected note relock enforcement
   useEffect(() => {
     if (!isNoteLocked) return
+    convEpochRef.current += 1
     clearBufferedDeltaRef.current()
     if (activeReqIdRef.current) {
       void window.api.abortAiChat(activeReqIdRef.current)
@@ -1569,8 +1614,15 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         options?.imageDataUrl ?? (options?.materialOverride ? undefined : pendingImage?.dataUrl)
       const trimmed =
         promptText.trim() || (effectiveImageDataUrl ? '请仔细分析这张图片的核心内容与关键信息。' : '')
-      if (!trimmed || activeReqIdRef.current) return
+      if (!trimmed || activeReqIdRef.current || sendingLockRef.current) return
 
+      sendingLockRef.current = true
+      const startEpoch = convEpochRef.current
+      const usesCurrentNote =
+        !options?.materialOverride &&
+        !options?.forceKb &&
+        Boolean(includeNoteContext || options?.selectionOverride || activeSelection)
+      try {
       if (
         !options?.materialOverride &&
         (isNoteLocked || note?.noteKind === 'secret') &&
@@ -1738,6 +1790,12 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             }
           }
         }
+        if (
+          convEpochRef.current !== startEpoch ||
+          (usesCurrentNote && (isNoteLockedRef.current || noteKindRef.current === 'secret'))
+        ) {
+          return
+        }
       }
 
       const baseReady =
@@ -1833,6 +1891,12 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       if (effectiveImageDataUrl) {
         try {
           const prepared = await aiClient.prepareVisionImagePart(effectiveImageDataUrl)
+          if (
+            convEpochRef.current !== startEpoch ||
+            (usesCurrentNote && (isNoteLockedRef.current || noteKindRef.current === 'secret'))
+          ) {
+            return
+          }
           visionDisclosure = `1 张图片 (${prepared.width}×${prepared.height}, 约 ${prepared.sizeKb} KB)`
           const lastIdx = assembledPayload.length - 1
           if (lastIdx >= 0 && assembledPayload[lastIdx].role === 'user') {
@@ -1974,6 +2038,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         if (failedNext.length > 0) {
           void persistRef.current(failedNext)
         }
+      }
+      } finally {
+        sendingLockRef.current = false
       }
     },
     [
@@ -2254,6 +2321,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   }, [recipeRequest, note?.id, aiConfig, handleRecipeClick])
 
   const handleNewChat = useCallback(() => {
+    convEpochRef.current += 1
     clearBufferedDeltaRef.current()
     if (activeReqIdRef.current) handleStop()
     activeConversationIdRef.current = null
@@ -2274,6 +2342,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
   const hydrateConversationRecord = useCallback(
     (record: AiConversationRecord) => {
+      convEpochRef.current += 1
       activeConversationIdRef.current = record.id
       conversationTitleRef.current = record.title
       conversationCreatedAtRef.current = record.createdAt
@@ -2311,12 +2380,15 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const handleSelectConversation = useCallback(
     async (id: string) => {
       if (activeReqIdRef.current) handleStop()
+      const loadEpoch = ++convEpochRef.current
       try {
         const record = await window.api.getAiConversation(id)
-        if (!record) return
+        if (!record || convEpochRef.current !== loadEpoch) return
         hydrateConversationRecord(record)
       } catch {
-        onToast('加载历史对话失败', 'error')
+        if (convEpochRef.current === loadEpoch) {
+          onToast('加载历史对话失败', 'error')
+        }
       }
     },
     [handleStop, hydrateConversationRecord, onToast]

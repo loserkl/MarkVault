@@ -527,6 +527,7 @@ export class McpBridgeService {
   private lastError: string | null = null
   private recentActivity: McpBridgeActivityItem[] = []
   private startingPromise: Promise<McpBridgeStatus> | null = null
+  private startEpoch = 0
 
   constructor(private readonly deps: McpBridgeServiceDeps) {
     this.bridgeDir = deps.bridgeDir || path.join(os.homedir(), '.markvault')
@@ -973,10 +974,13 @@ export class McpBridgeService {
 
   public async start(): Promise<McpBridgeStatus> {
     if (this.startingPromise) return this.startingPromise
-    this.startingPromise = this.doStart().finally(() => {
-      this.startingPromise = null
+    const p = this.doStart().finally(() => {
+      if (this.startingPromise === p) {
+        this.startingPromise = null
+      }
     })
-    return this.startingPromise
+    this.startingPromise = p
+    return p
   }
 
   private async doStart(): Promise<McpBridgeStatus> {
@@ -992,6 +996,7 @@ export class McpBridgeService {
       this.token = this.generateToken()
     }
 
+    const epoch = ++this.startEpoch
     const preferredPort = this.deps.getConfig().preferredPort || DEFAULT_MCP_BRIDGE_PORT
 
     const tryBind = (candidatePort: number): Promise<http.Server> =>
@@ -1019,12 +1024,24 @@ export class McpBridgeService {
           throw err
         }
       }
+      if (epoch !== this.startEpoch) {
+        try {
+          srv.close()
+          srv.closeAllConnections?.()
+        } catch {
+          // ignore
+        }
+        return this.getStatus()
+      }
       const addr = srv.address()
       const boundPort = addr && typeof addr === 'object' ? addr.port : preferredPort
       this.server = srv
       this.port = boundPort
       this.writeBridgeRuntimeFile(boundPort, this.token)
     } catch (err) {
+      if (epoch !== this.startEpoch) {
+        return this.getStatus()
+      }
       this.lastError = err instanceof Error ? err.message : String(err)
       this.server = null
       this.port = null
@@ -1037,6 +1054,8 @@ export class McpBridgeService {
   }
 
   public async stop(): Promise<void> {
+    this.startEpoch += 1
+    this.startingPromise = null
     const srv = this.server
     this.server = null
     this.port = null
@@ -1045,6 +1064,7 @@ export class McpBridgeService {
       await new Promise<void>((resolve) => {
         try {
           srv.close(() => resolve())
+          srv.closeAllConnections?.()
         } catch {
           resolve()
         }

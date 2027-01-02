@@ -37,8 +37,8 @@ import {
 import type { InstalledPluginRecord } from '@shared/types'
 import type { PluginHandoffPayload } from '@shared/workbenchTypes'
 import { formatJsonNodeExampleMarkdown } from '@shared/pluginCandidateHelpers'
-import { Button, formatShortcut, hasOpenPortalMenu, IconButton, MenuItem, MenuSeparator, PortalMenu, SegmentedControl, PluginSheet, StandalonePluginContext } from '../ui'
-import { isConfirmDialogOpen } from '../hooks/useHotkeys'
+import { Button, formatShortcut, hasOpenPortalMenu, IconButton, isPageGuideTourOpen, MenuItem, MenuSeparator, PortalMenu, SegmentedControl, PluginSheet, StandalonePluginContext } from '../ui'
+import { isConfirmDialogOpen, isHotkeyRecordingActive } from '../hooks/useHotkeys'
 import { copyTextToClipboard, readTextFromClipboard } from '../utils/clipboardWrite'
 import { sendWorkbenchTextToAi } from './workbench/WorkbenchLayout'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
@@ -1109,8 +1109,8 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
   useEffect(() => {
     if (!open) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return
-      if (isConfirmDialogOpen() || hasOpenPortalMenu()) return
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+      if (isConfirmDialogOpen() || hasOpenPortalMenu() || isPageGuideTourOpen() || isHotkeyRecordingActive()) return
       const mod = e.metaKey || e.ctrlKey
       if (!mod || e.altKey) return
       const lower = e.key.toLowerCase()
@@ -1452,8 +1452,8 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
   useEffect(() => {
     if (!open) return
     const handleMatchKey = (event: KeyboardEvent) => {
-      if (event.isComposing || event.altKey) return
-      if (isConfirmDialogOpen() || hasOpenPortalMenu()) return
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey) return
+      if (isConfirmDialogOpen() || hasOpenPortalMenu() || isPageGuideTourOpen() || isHotkeyRecordingActive()) return
       if (event.key === 'Escape' && sourceFindOpen &&
           (sourceFindInputRef.current === document.activeElement || document.activeElement?.closest('.mv-json-source-editor'))) {
         event.preventDefault()

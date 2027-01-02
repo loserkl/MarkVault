@@ -1,7 +1,8 @@
 import React, { useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { CheckCircle2, Loader2, X } from 'lucide-react'
-import { IconButton } from '../../ui'
+import { IconButton, hasOpenPortalMenu, isPageGuideTourOpen } from '../../ui'
+import { isConfirmDialogOpen } from '../../hooks/useHotkeys'
 import type { LargePasteProgress } from '../../utils/largePasteGuard'
 
 interface PasteProgressOverlayProps {
@@ -19,10 +20,20 @@ export const PasteProgressOverlay: React.FC<PasteProgressOverlayProps> = ({
   useEffect(() => {
     if (!active || !cancellable) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        onCancel()
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      if (event.key !== 'Escape') return
+      if (
+        isConfirmDialogOpen() ||
+        hasOpenPortalMenu() ||
+        isPageGuideTourOpen() ||
+        document.querySelector(
+          '[aria-modal="true"]:not([inert]), [role="dialog"], [role="alertdialog"], [data-portal-menu="true"]'
+        )
+      ) {
+        return
       }
+      event.preventDefault()
+      onCancel()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)

@@ -17,7 +17,8 @@ import { createPortal } from 'react-dom'
 import { registerMemoryCache } from '../../utils/cacheRegistry'
 import { ViewStateCache } from '../../utils/noteViewState'
 import { DEFAULT_STARTER_FLOWCHART_CODE } from '../../utils/flowchartCodec'
-import { Button, formatShortcut, hasOpenPortalMenu, Sheet, TextField, ToolbarGroup } from '../../ui'
+import { Button, formatShortcut, hasOpenPortalMenu, isPageGuideTourOpen, Sheet, TextField, ToolbarGroup } from '../../ui'
+import { isConfirmDialogOpen } from '../../hooks/useHotkeys'
 import { useEditor, EditorContent } from '@tiptap/react'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
 import { undoDepth, redoDepth } from '@tiptap/pm/history'
@@ -2113,11 +2114,23 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     useEffect(() => {
       if (formatBrushMode === 'off') return
       const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
-          e.preventDefault()
-          e.stopPropagation()
-          updateFormatBrushMode('off')
+        if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+        if (e.key !== 'Escape') return
+        if (
+          document.activeElement?.closest('[data-hotkey-recording="true"]') ||
+          document.querySelector('[data-hotkey-recording="true"]') ||
+          isConfirmDialogOpen() ||
+          hasOpenPortalMenu() ||
+          isPageGuideTourOpen() ||
+          document.querySelector(
+            '[aria-modal="true"]:not([inert]), [role="dialog"], [role="alertdialog"], [data-portal-menu="true"]'
+          )
+        ) {
+          return
         }
+        e.preventDefault()
+        e.stopPropagation()
+        updateFormatBrushMode('off')
       }
       window.addEventListener('keydown', onKeyDown, true)
       return () => window.removeEventListener('keydown', onKeyDown, true)
@@ -2637,6 +2650,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
           if (linkPopover) {
             e.preventDefault()
+            e.stopPropagation()
             setLinkPopover(null)
             focusEditorWithoutScroll(editor)
           }
@@ -3249,6 +3263,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           if (chosen) executeSlashItem(chosen)
         } else if (e.key === 'Escape') {
           e.preventDefault()
+          e.stopPropagation()
           setSlashMenu(null)
         }
       }
@@ -3470,7 +3485,11 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         if (e.isComposing || e.keyCode === 229) return
         const list = filteredWikiRef.current
         if (list.length === 0) {
-          if (e.key === 'Escape') setWikiMenu(null)
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            setWikiMenu(null)
+          }
           return
         }
         if (e.key === 'ArrowDown') {
@@ -3494,6 +3513,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           if (chosen) executeWikiItem(chosen.title)
         } else if (e.key === 'Escape') {
           e.preventDefault()
+          e.stopPropagation()
           setWikiMenu(null)
         }
       }
@@ -4707,6 +4727,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                     const selectedMd = serializeProseMirrorSelectionToMarkdown(editor.state.doc, from, to)
                     if (!selectedMd.trim()) return
                     const startNoteId = loadedNoteIdRef.current
+                    const startDoc = editor.state.doc
                     setBubblePos(null)
                     void onExtractSelectionToNote({ contentMd: selectedMd }).then((created) => {
                       if (
@@ -4714,6 +4735,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                         loadedNoteIdRef.current !== startNoteId ||
                         editor.isDestroyed ||
                         !editor.isEditable ||
+                        editor.state.doc !== startDoc ||
                         to > editor.state.doc.content.size
                       ) {
                         return

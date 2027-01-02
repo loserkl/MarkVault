@@ -38,12 +38,13 @@ import {
   Checkbox,
   hasOpenPortalMenu,
   IconButton,
+  isPageGuideTourOpen,
   Kbd,
   Sheet,
   TextField,
   Tooltip
 } from '../ui'
-import { isConfirmDialogOpen } from '../hooks/useHotkeys'
+import { isConfirmDialogOpen, isHotkeyRecordingActive } from '../hooks/useHotkeys'
 import { mouseEventToAccelerator } from '../utils/hotkeyAccelerator'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import {
@@ -635,7 +636,16 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     if (!open) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
-      if (recordingShortcut || isConfirmDialogOpen() || hasOpenPortalMenu()) return
+      if (
+        recordingShortcut ||
+        shortcutEditorOpen ||
+        isConfirmDialogOpen() ||
+        hasOpenPortalMenu() ||
+        isPageGuideTourOpen() ||
+        isHotkeyRecordingActive()
+      ) {
+        return
+      }
       const target = e.target as HTMLElement | null
       if (target?.matches('input, textarea')) return
       if (e.key === 'Escape' && activeImage) {
@@ -704,7 +714,8 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     handleSaveCurrent,
     handleUndo,
     open,
-    recordingShortcut
+    recordingShortcut,
+    shortcutEditorOpen
   ])
 
   const getCanvasPoint = useCallback(

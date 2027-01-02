@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Columns2, ExternalLink, FileText } from 'lucide-react'
 import type { Note } from '@shared/types'
 import type { TocHeading } from '../../utils/markdown'
@@ -37,13 +37,28 @@ export const NoteReferencePane: React.FC<NoteReferencePaneProps> = React.memo(
   }) => {
     const previewRef = useRef<HTMLDivElement | null>(null)
     const paneHandleRef = useRef<PreviewPaneHandle | null>(null)
-    const [headings, setHeadings] = useState<TocHeading[]>([])
+    const noteIdRef = useRef(note.id)
+    noteIdRef.current = note.id
+    const [headingsState, setHeadingsState] = useState<{ noteId: string; items: TocHeading[] }>({
+      noteId: '',
+      items: []
+    })
     const [selectedHeading, setSelectedHeading] = useState<string>('')
 
-    const handleHeadingsChange = useCallback((_noteId: string, next: TocHeading[]) => {
-      setHeadings(next)
+    useEffect(() => {
+      setSelectedHeading('')
+    }, [note.id])
+
+    const handleHeadingsChange = useCallback((noteId: string, next: TocHeading[]) => {
+      if (noteId !== noteIdRef.current) return
+      setHeadingsState({ noteId, items: next })
       setSelectedHeading('')
     }, [])
+
+    const headings = useMemo(
+      () => (note.contentMd.trim() && headingsState.noteId === note.id ? headingsState.items : []),
+      [note.contentMd, note.id, headingsState]
+    )
 
     const headingOptions = useMemo<DropdownOption[]>(
       () =>

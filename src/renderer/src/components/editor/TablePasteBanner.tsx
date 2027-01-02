@@ -1,7 +1,8 @@
 import React, { useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Table2, X } from 'lucide-react'
-import { Button, IconButton } from '../../ui'
+import { Button, IconButton, hasOpenPortalMenu, isPageGuideTourOpen } from '../../ui'
+import { isConfirmDialogOpen } from '../../hooks/useHotkeys'
 
 export interface TablePasteBannerState {
   rows: number
@@ -27,10 +28,20 @@ export const TablePasteBanner: React.FC<TablePasteBannerProps> = ({
   useEffect(() => {
     if (!banner) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        onDismiss()
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      if (event.key !== 'Escape') return
+      if (
+        isConfirmDialogOpen() ||
+        hasOpenPortalMenu() ||
+        isPageGuideTourOpen() ||
+        document.querySelector(
+          '[aria-modal="true"]:not([inert]), [role="dialog"], [role="alertdialog"], [data-portal-menu="true"]'
+        )
+      ) {
+        return
       }
+      event.preventDefault()
+      onDismiss()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)

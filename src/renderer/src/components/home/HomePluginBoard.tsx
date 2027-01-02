@@ -268,9 +268,16 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   useEffect(() => {
     if (!batchMode) return
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented) return
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], [data-portal-menu="true"]')) return
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      if (
+        document.activeElement?.closest('[data-hotkey-recording="true"]') ||
+        document.querySelector('[data-hotkey-recording="true"]') ||
+        document.querySelector('[role="dialog"], [role="alertdialog"], [data-portal-menu="true"]')
+      ) {
+        return
+      }
       if (event.key === 'Escape') {
+        event.preventDefault()
         setBatchMode(false)
         setSelectedIds([])
         lastClickedIdRef.current = null
@@ -564,6 +571,7 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   const gridKeys = (event: KeyboardEvent<HTMLDivElement>) => {
     const grid = event.currentTarget
     if (event.key === 'Escape') {
+      if (batchMode) return
       event.preventDefault()
       event.stopPropagation()
       if (searchOpen) {

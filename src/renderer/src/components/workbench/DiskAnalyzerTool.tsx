@@ -203,7 +203,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
   const [volumes, setVolumes] = useState<DiskVolumeInfo[]>([])
   const [quickLocations, setQuickLocations] = useState<DiskQuickLocation[]>([])
   const [recentScans, setRecentScans] = useState<RecentDiskScan[]>(() => readRecentScans())
-  const [loadingMeta, setLoadingMeta] = useState(true)
+  const [loadingMeta, setLoadingMeta] = useState(visible)
   const [overviewRevision, setOverviewRevision] = useState(0)
   const refreshOverview = useCallback(() => setOverviewRevision((revision) => revision + 1), [])
 
@@ -278,7 +278,10 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
   )
 
   useEffect(() => {
-    if (!visible) return
+    if (!visible) {
+      setLoadingMeta(false)
+      return
+    }
     let current = true
     setLoadingMeta(true)
     void Promise.all([
@@ -1168,7 +1171,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
           recentScans={recentScans}
           metric={metric}
           isMac={isMac}
-          loading={loadingMeta}
+          loading={visible && loadingMeta}
           activeWorkspace={
             scanning || scanResult
               ? {
@@ -1475,13 +1478,14 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                           <div className="flex items-center justify-between">
                             <span className="text-callout text-primary">按类型快速筛选</span>
                             {categoryFilter && (
-                              <button
-                                type="button"
+                              <Button
+                                variant="link"
+                                size="xs"
+                                className="h-auto px-0"
                                 onClick={() => setCategoryFilter(null)}
-                                className="text-caption text-accent hover:underline"
                               >
                                 显示全部
-                              </button>
+                              </Button>
                             )}
                           </div>
                           <div className="flex flex-wrap gap-1.5">
@@ -1580,14 +1584,15 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                           {showTopFilesList && categoryFilter && (
                             <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-caption inline-flex items-center gap-1">
                               <span>{DISK_CATEGORY_META[categoryFilter].label}</span>
-                              <button
-                                type="button"
+                              <IconButton
+                                size="xs"
+                                nativeTooltip
+                                label="清除分类筛选"
+                                className="w-4 h-4 text-accent hover:text-primary hover:bg-transparent"
                                 onClick={() => setCategoryFilter(null)}
-                                className="hover:text-primary"
-                                aria-label="清除分类筛选"
                               >
-                                <X className="w-3 h-3" />
-                              </button>
+                                <X className="w-3 h-3" strokeWidth={1.75} />
+                              </IconButton>
                             </span>
                           )}
                         </div>

@@ -8,7 +8,8 @@ import type {
   PluginNoteInsertOptions,
   PluginToAiTaskPreset
 } from '@shared/workbenchTypes'
-import { Button, IconButton, MenuItem, PluginSheet, PortalMenu } from '../../ui'
+import { Button, hasOpenPortalMenu, IconButton, isPageGuideTourOpen, MenuItem, PluginSheet, PortalMenu } from '../../ui'
+import { isConfirmDialogOpen, isHotkeyRecordingActive } from '../../hooks/useHotkeys'
 import { copyTextToClipboard, readTextFromClipboard } from '../../utils/clipboardWrite'
 import { PluginQuickSwitcher } from '../PluginQuickSwitcher'
 
@@ -102,6 +103,17 @@ export function WorkbenchLayout({
   useEffect(() => {
     if (!onCopyResult) return
     const handleKey = (e: KeyboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.keyCode === 229 ||
+        isConfirmDialogOpen() ||
+        hasOpenPortalMenu() ||
+        isPageGuideTourOpen() ||
+        isHotkeyRecordingActive()
+      ) {
+        return
+      }
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {
         const sel = window.getSelection()?.toString() ?? ''
         if (sel.length > 0) return

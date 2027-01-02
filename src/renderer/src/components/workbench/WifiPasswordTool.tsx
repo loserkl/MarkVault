@@ -39,6 +39,7 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
   const showLoadingPw = useDelayedLoading(visible && loadingPassword)
   const showLoadingSelectedPw = useDelayedLoading(visible && loadingSelectedPw)
   const launching = useRef(false)
+  const profileReqSeqRef = useRef(0)
   const copiedTimer = useRef<number | null>(null)
   const selectedCopiedTimer = useRef<number | null>(null)
   const refresh = useCallback(() => setRevision((n) => n + 1), [])
@@ -52,6 +53,7 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
 
   useEffect(() => {
     if (!visible) {
+      profileReqSeqRef.current += 1
       setInfo(null)
       setPasswordState(null)
       setLoadingPassword(false)
@@ -154,8 +156,6 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
     (name) => !profileQuery.trim() || name.toLowerCase().includes(profileQuery.trim().toLowerCase())
   )
 
-  const profileReqSeqRef = useRef(0)
-
   const handleSelectProfile = async (name: string) => {
     const seq = ++profileReqSeqRef.current
     setSelectedProfile(name)
@@ -178,7 +178,10 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
   const handleCopySelectedPassword = async () => {
     if (selectedPw?.status !== 'found') return
     const ok = await copyTextToClipboard(selectedPw.password)
-    if (!ok) return
+    if (!ok) {
+      tool.onToast('复制 Wi-Fi 密码失败，请重试', 'error')
+      return
+    }
     setCopiedSelected(true)
     if (selectedCopiedTimer.current !== null) window.clearTimeout(selectedCopiedTimer.current)
     selectedCopiedTimer.current = window.setTimeout(() => setCopiedSelected(false), 1800)
@@ -210,7 +213,10 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
   const handleCopyPassword = async () => {
     if (passwordState?.status !== 'found') return
     const ok = await copyTextToClipboard(passwordState.password)
-    if (!ok) return
+    if (!ok) {
+      tool.onToast('复制 Wi-Fi 密码失败，请重试', 'error')
+      return
+    }
     setCopied(true)
     if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current)
     copiedTimer.current = window.setTimeout(() => setCopied(false), 1800)

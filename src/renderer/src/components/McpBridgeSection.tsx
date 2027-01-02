@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   Check,
@@ -162,6 +162,9 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
   const [portDraft, setPortDraft] = useState(() =>
     String(cachedMcpState?.status.preferredPort || DEFAULT_MCP_BRIDGE_PORT)
   )
+  const lastPreferredPortRef = useRef<number | null>(
+    cachedMcpState?.status.preferredPort ?? null
+  )
   const [snippetTab, setSnippetTab] = useState<SnippetTab>('json')
   const [selectedRuleFolder, setSelectedRuleFolder] = useState('')
   const [folderPaths, setFolderPaths] = useState<string[]>(() => cachedMcpState?.folderPaths ?? [])
@@ -181,7 +184,9 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
       setStatus(nextStatus)
       setSnippets(nextSnippets)
       setFolderPaths(sortedPaths)
-      setPortDraft(String(nextStatus.preferredPort || DEFAULT_MCP_BRIDGE_PORT))
+      const nextPort = nextStatus.preferredPort || DEFAULT_MCP_BRIDGE_PORT
+      lastPreferredPortRef.current = nextPort
+      setPortDraft(String(nextPort))
     } catch (err) {
       onToast(`加载 MCP 通道失败：${formatIpcError(err)}`, 'error')
     } finally {
@@ -230,7 +235,11 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
       updateMcpCache(next)
       if (!active) return
       setStatus(next)
-      setPortDraft(String(next.preferredPort || DEFAULT_MCP_BRIDGE_PORT))
+      const nextPreferredPort = next.preferredPort || DEFAULT_MCP_BRIDGE_PORT
+      if (lastPreferredPortRef.current !== nextPreferredPort) {
+        lastPreferredPortRef.current = nextPreferredPort
+        setPortDraft(String(nextPreferredPort))
+      }
       void window.api
         .getMcpBridgeSnippets()
         .then((s) => {
@@ -260,6 +269,11 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
       try {
         const next = await window.api.updateMcpBridgeConfig(patch)
         setStatus(next)
+        const nextPreferredPort = next.preferredPort || DEFAULT_MCP_BRIDGE_PORT
+        if (lastPreferredPortRef.current !== nextPreferredPort) {
+          lastPreferredPortRef.current = nextPreferredPort
+          setPortDraft(String(nextPreferredPort))
+        }
         const nextSnippets = await window.api.getMcpBridgeSnippets()
         updateMcpCache(next, nextSnippets)
         setSnippets(nextSnippets)
@@ -313,12 +327,18 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
       setInstallingId(targetId)
       try {
         const res = await window.api.installMcpBridgeClient(targetId)
+        updateMcpCache(res.status)
         setStatus(res.status)
         if (!res.status.enabled) {
           const started = await window.api.updateMcpBridgeConfig({ enabled: true })
           setStatus(started)
           const nextSnippets = await window.api.getMcpBridgeSnippets()
+          updateMcpCache(started, nextSnippets)
           setSnippets(nextSnippets)
+          if (started.lastError) {
+            onToast(`已写入 ${clientName}，但 MCP 启动异常：${started.lastError}`, 'error')
+            return
+          }
         }
         onToast(`已接入 ${clientName}，重启对应工具即可生效`, 'success')
       } catch (err) {
@@ -734,6 +754,7 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
                   value={portDraft}
                   onChange={(e) => setPortDraft(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229 || busy) return
                     if (e.key === 'Enter' && portDirty) void handleApplyPort()
                   }}
                 />

@@ -194,6 +194,12 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                  if (e.key === 'Escape' && query.length > 0) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    setQuery('')
+                    return
+                  }
                   if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && filtered.length > 0) {
                     e.preventDefault()
                     const index = (highlightIdx + (e.key === 'ArrowDown' ? 1 : -1) + filtered.length) % filtered.length

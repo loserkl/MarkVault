@@ -244,7 +244,7 @@ export function WidgetShell() {
     { value: 'memo', label: '闪念', icon: NotebookPen },
     { value: 'focus', label: '专注', icon: Timer }
   ]
-  const showColdLoading = useDelayedLoading(loading && tab !== 'focus')
+  const showColdLoading = useDelayedLoading(Boolean(state?.open) && loading && tab !== 'focus')
   return (
     <div
       className={`mv-widget-shell select-none h-full w-full overflow-hidden ${

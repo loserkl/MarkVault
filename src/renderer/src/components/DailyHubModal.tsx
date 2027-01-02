@@ -118,15 +118,29 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
     closeCalendar: () => undefined
   })
 
+  const refreshSeqRef = useRef(0)
+  const savingRef = useRef(false)
+
   const refresh = useCallback(async () => {
-    const [list, sum] = await Promise.all([
-      window.api.listReminders({ includeDone: true }),
-      window.api.getDailySummary()
-    ])
-    setReminders(list)
-    setSummary(sum)
-    setLoaded(true)
-  }, [])
+    const seq = ++refreshSeqRef.current
+    try {
+      const [list, sum] = await Promise.all([
+        window.api.listReminders({ includeDone: true }),
+        window.api.getDailySummary()
+      ])
+      if (refreshSeqRef.current !== seq) return
+      setReminders(list)
+      setSummary(sum)
+      setLoaded(true)
+    } catch (error) {
+      if (refreshSeqRef.current !== seq) return
+      setLoaded(true)
+      onToast(
+        `加载日常提醒失败：${error instanceof Error ? error.message : String(error)}`,
+        'error'
+      )
+    }
+  }, [onToast])
 
   useLayoutEffect(() => {
     if (!open) {
@@ -156,9 +170,16 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
   }, [open, defaultLinkNote, initialTitle, activeNoteId, activeNoteTitle])
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      refreshSeqRef.current += 1
+      return
+    }
     void refresh()
-    return window.api.onRemindersChanged(() => void refresh())
+    const off = window.api.onRemindersChanged(() => void refresh())
+    return () => {
+      refreshSeqRef.current += 1
+      off()
+    }
   }, [open, refresh])
 
   // Clear edit selection cleanly if the selected item is deleted or marked completed
@@ -309,6 +330,8 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
 
   const handleSaveFromEditor = useCallback(
     async (payload: ReminderDraftSavePayload) => {
+      if (savingRef.current) return
+      savingRef.current = true
       setSaving(true)
       try {
         if (editingItem) {
@@ -345,6 +368,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
           'error'
         )
       } finally {
+        savingRef.current = false
         setSaving(false)
       }
     },

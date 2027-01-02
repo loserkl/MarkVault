@@ -639,6 +639,25 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
     setLastFailedPrompt(null)
   }, [])
 
+  useEffect(() => {
+    const unsubCtx = window.api?.onAiContextInvalidated?.(() => {
+      stopChatRef.current?.(false)
+      selectionVersionRef.current++
+      setChatStreaming(false)
+      setSavingChat(false)
+      setChatError(null)
+      setLastFailedPrompt(null)
+      setIsNewChatDraft(false)
+      setSelectedConvKey(null)
+      setSelectedNoteRecord(null)
+      setSelectedTurns([])
+      void loadConversations()
+    })
+    return () => {
+      unsubCtx?.()
+    }
+  }, [loadConversations])
+
   const handleSelectConversation = useCallback(
     (key: string) => {
       if (key === selectedConvKey) return

@@ -59,6 +59,7 @@ import {
   TextField,
   triggerPageGuide
 } from '../../ui'
+import { isConfirmDialogOpen, isHotkeyRecordingActive } from '../../hooks/useHotkeys'
 import { imageUrlToBlob } from './imageUtils'
 import { registerMemoryCache } from '../../utils/cacheRegistry'
 import { SplitPane } from './SplitPane'
@@ -1068,7 +1069,17 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   // ↑/↓ move selection, Enter instant copy (+ auto-close), ⇧Enter insert to note, ⌘1–⌘9 instant pick
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229 || hasOpenPortalMenu() || e.defaultPrevented) return
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.keyCode === 229 ||
+        isConfirmDialogOpen() ||
+        hasOpenPortalMenu() ||
+        isPageGuideTourOpen() ||
+        isHotkeyRecordingActive()
+      ) {
+        return
+      }
       const target = e.target as HTMLElement | null
       if (target?.tagName === 'INPUT' && target !== searchRef.current) return
       const inTextarea = target?.tagName === 'TEXTAREA'

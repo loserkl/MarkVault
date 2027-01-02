@@ -116,8 +116,12 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
   }, [aiConfig.profiles])
 
   const patchFeatures = async (patch: Partial<AiFeatureFlags>) => {
-    const next = await window.api.updateAiConfig({ features: patch })
-    onConfigUpdated(next)
+    try {
+      const next = await window.api.updateAiConfig({ features: patch })
+      onConfigUpdated(next)
+    } catch (err) {
+      onToast?.(`更新 AI 功能配置失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    }
   }
 
   const handleTierChange = async (tier: AiModelTier, encoded: string) => {
@@ -134,8 +138,12 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
         patchRouting[tier] = { profileId, model }
       }
     }
-    const next = await window.api.updateAiConfig({ routing: patchRouting })
-    onConfigUpdated(next)
+    try {
+      const next = await window.api.updateAiConfig({ routing: patchRouting })
+      onConfigUpdated(next)
+    } catch (err) {
+      onToast?.(`更新模型分工失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    }
   }
 
   const handleDetectLocalOllama = async () => {
@@ -159,36 +167,54 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
         onConfigUpdated(updated)
         onToast?.(`已自动配置本地 Ollama（${res.models.length} 个模型）`, 'success')
       }
+    } catch (err) {
+      onToast?.(`检测本机 Ollama 失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     } finally {
       setDetectingLocal(false)
     }
   }
 
   const handleToggleSemanticIndex = async (enabled: boolean) => {
-    if (!enabled) {
-      await window.api.pauseAiIndex?.()
-      await patchFeatures({ semanticIndex: false })
-      setIndexConsent(null)
-      const st = await aiClient.getIndexStatus()
-      setIndexStatus(st)
-      return
-    }
-    const est = await window.api.estimateAiIndex?.()
-    if (est) {
-      setIndexConsent(est)
+    try {
+      if (!enabled) {
+        await window.api.pauseAiIndex?.()
+        await patchFeatures({ semanticIndex: false })
+        setIndexConsent(null)
+        const st = await aiClient.getIndexStatus()
+        setIndexStatus(st)
+        return
+      }
+      const est = await window.api.estimateAiIndex?.()
+      if (est) {
+        setIndexConsent(est)
+      }
+    } catch (err) {
+      onToast?.(`切换语义知识库索引失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     }
   }
 
   const handleConfirmEnableIndex = async () => {
     setIndexBusy(true)
     try {
-      await patchFeatures({ semanticIndex: true })
+      const next = await window.api.updateAiConfig({ features: { semanticIndex: true } })
+      onConfigUpdated(next)
       setIndexConsent(null)
       const st = await window.api.startAiIndex?.({ rebuild: false })
       if (st) setIndexStatus(st)
       onToast?.('语义知识库索引已开启并在后台分批构建', 'success')
+    } catch (err) {
+      onToast?.(`开启语义知识库索引失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     } finally {
       setIndexBusy(false)
+    }
+  }
+
+  const runIndexAction = async (label: string, fn: () => Promise<AiIndexStatus | undefined>) => {
+    try {
+      const st = await fn()
+      if (st) setIndexStatus(st)
+    } catch (err) {
+      onToast?.(`${label}失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     }
   }
 
@@ -238,10 +264,17 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
           <div className="divide-y divide-hairline">
             {TIER_ROWS.map((row) => {
               const ref = aiConfig.routing?.[row.tier]
-              const currentVal = ref ? `${ref.profileId}::${ref.model}` : '__inherit__'
-              const safeVal = modelChoices.some((o) => o.value === currentVal)
+              const fallbackMainVal =
+                row.tier === 'main' && aiConfig.activeProfileId && aiConfig.model
+                  ? `${aiConfig.activeProfileId}::${aiConfig.model}`
+                  : '__inherit__'
+              const currentVal = ref ? `${ref.profileId}::${ref.model}` : fallbackMainVal
+              const rowOptions = row.tier === 'main' ? modelChoices.slice(1) : modelChoices
+              const safeVal = rowOptions.some((o) => o.value === currentVal)
                 ? currentVal
-                : '__inherit__'
+                : row.tier === 'main'
+                  ? ''
+                  : '__inherit__'
               return (
                 <div
                   key={row.tier}
@@ -256,7 +289,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
                     ariaLabel={`${row.label}模型`}
                     className="w-64 shrink-0"
                     value={safeVal}
-                    options={row.tier === 'main' ? modelChoices.slice(1) : modelChoices}
+                    options={rowOptions}
                     onChange={(val) => void handleTierChange(row.tier, val)}
                   />
                 </div>
@@ -401,7 +434,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
                         size="xs"
                         variant="secondary"
                         icon={<Pause className="w-3 h-3" strokeWidth={1.75} />}
-                        onClick={() => void window.api.pauseAiIndex?.().then(setIndexStatus)}
+                        onClick={() => void runIndexAction('暂停索引', () => window.api.pauseAiIndex?.() ?? Promise.resolve(undefined))}
                       >
                         暂停
                       </Button>
@@ -412,7 +445,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
                         variant="secondary"
                         icon={<Play className="w-3 h-3" strokeWidth={1.75} />}
                         onClick={() =>
-                          void window.api.startAiIndex?.({ rebuild: false }).then(setIndexStatus)
+                          void runIndexAction('增量更新索引', () => window.api.startAiIndex?.({ rebuild: false }) ?? Promise.resolve(undefined))
                         }
                       >
                         增量更新
@@ -424,7 +457,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
                       variant="plain"
                       icon={<RefreshCw className="w-3 h-3" strokeWidth={1.75} />}
                       onClick={() =>
-                        void window.api.startAiIndex?.({ rebuild: true }).then(setIndexStatus)
+                        void runIndexAction('全量重建索引', () => window.api.startAiIndex?.({ rebuild: true }) ?? Promise.resolve(undefined))
                       }
                     >
                       全量重建
@@ -434,7 +467,9 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
                       size="xs"
                       variant="plain"
                       icon={<Trash2 className="w-3 h-3 text-danger" strokeWidth={1.75} />}
-                      onClick={() => void window.api.clearAiIndex?.().then(setIndexStatus)}
+                      onClick={() =>
+                        void runIndexAction('清空索引', () => window.api.clearAiIndex?.() ?? Promise.resolve(undefined))
+                      }
                     >
                       清空索引
                     </Button>

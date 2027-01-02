@@ -2267,6 +2267,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               placeholder="选取或新建标签"
               onChange={(event) => setBatchTag(event.target.value)}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return
                 if (event.key === 'Escape') {
                   event.preventDefault()
                   event.stopPropagation()

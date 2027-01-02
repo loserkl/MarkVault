@@ -217,6 +217,13 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
                   value={filterQuery}
                   onChange={(e) => setFilterQuery(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                    if (e.key === 'Escape' && filterQuery.length > 0) {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setFilterQuery('')
+                      return
+                    }
                     if (e.key === 'Enter' && filteredMenuPlugins.length > 0) {
                       e.preventDefault()
                       const target = filteredMenuPlugins[0].manifest.id

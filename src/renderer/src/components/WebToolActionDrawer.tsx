@@ -645,6 +645,8 @@ export const WebToolActionDrawer: React.FC<WebToolActionDrawerProps> = ({
         const ok = await onInsertToNote(built.markdownTemplate)
         if (ok !== false) onClose()
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '插入笔记失败，请重试')
     } finally {
       setSaving(false)
     }
@@ -666,6 +668,8 @@ export const WebToolActionDrawer: React.FC<WebToolActionDrawerProps> = ({
     try {
       const ok = await onCreateNoteWithText(built.title, `# ${built.title}\n\n${built.markdownTemplate}\n`)
       if (ok !== false) onClose()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '新建笔记失败，请重试')
     } finally {
       setSaving(false)
     }

@@ -4,6 +4,8 @@
  */
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { EditorView } from '@codemirror/view'
+import { hasOpenPortalMenu, isPageGuideTourOpen } from '../../ui'
+import { isConfirmDialogOpen } from '../../hooks/useHotkeys'
 import { undo, redo } from '@codemirror/commands'
 import { openSearchPanel } from '@codemirror/search'
 import type { Note } from '@shared/types'
@@ -288,11 +290,23 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
     useEffect(() => {
       if (formatBrushMode === 'off') return
       const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
-          e.preventDefault()
-          e.stopPropagation()
-          updateFormatBrushMode('off')
+        if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+        if (e.key !== 'Escape') return
+        if (
+          document.activeElement?.closest('[data-hotkey-recording="true"]') ||
+          document.querySelector('[data-hotkey-recording="true"]') ||
+          isConfirmDialogOpen() ||
+          hasOpenPortalMenu() ||
+          isPageGuideTourOpen() ||
+          document.querySelector(
+            '[aria-modal="true"]:not([inert]), [role="dialog"], [role="alertdialog"], [data-portal-menu="true"]'
+          )
+        ) {
+          return
         }
+        e.preventDefault()
+        e.stopPropagation()
+        updateFormatBrushMode('off')
       }
       const onMouseUp = () => {
         if (!isPointerSelectingRef.current) return

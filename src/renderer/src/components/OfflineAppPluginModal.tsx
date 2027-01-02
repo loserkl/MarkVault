@@ -52,14 +52,17 @@ export const OfflineAppPluginModal: React.FC<OfflineAppPluginModalProps> = ({
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const lastLoadedSourceRef = useRef<{ pluginId: string; source: string } | null>(null)
   const initialThemeRef = useRef<'light' | 'dark'>('light')
+  const checkSeqRef = useRef(0)
 
   const checkHtml = useCallback(async (forceReload = false) => {
     if (!plugin?.id) return
+    const seq = ++checkSeqRef.current
     const prev = lastLoadedSourceRef.current
     const isInitialLoad = !prev || prev.pluginId !== plugin.id
     if (isInitialLoad) setLoading(true)
     try {
       const src = (await window.api.readAiHtmlAppSource(plugin.id)) ?? ''
+      if (checkSeqRef.current !== seq) return
       const hasContent = Boolean(src.trim())
       setHasHtml(hasContent)
       const changed = isInitialLoad || prev.source !== src
@@ -68,14 +71,18 @@ export const OfflineAppPluginModal: React.FC<OfflineAppPluginModalProps> = ({
         setReloadSeq((n) => n + 1)
       }
     } catch {
+      if (checkSeqRef.current !== seq) return
       setHasHtml(false)
     } finally {
-      setLoading(false)
+      if (checkSeqRef.current === seq) {
+        setLoading(false)
+      }
     }
   }, [plugin?.id])
 
   useEffect(() => {
     if (!open || !plugin?.id) {
+      checkSeqRef.current += 1
       lastLoadedSourceRef.current = null
       return
     }
@@ -84,6 +91,7 @@ export const OfflineAppPluginModal: React.FC<OfflineAppPluginModalProps> = ({
       void checkHtml(false)
     })
     return () => {
+      checkSeqRef.current += 1
       offChanged?.()
     }
   }, [checkHtml, open, plugin?.id])

@@ -6644,7 +6644,9 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
   if (widgetWindow && !widgetWindow.isDestroyed()) {
     widgetWindow.webContents.setBackgroundThrottling(false)
     if (options.forceCompact !== undefined && options.forceCompact !== widgetCompact) {
-      return setWidgetCompact(options.forceCompact, options.anchorToTrayBounds)
+      return setWidgetCompact(options.forceCompact, options.anchorToTrayBounds, {
+        relocateToCursorDisplay: openedFromBackground && !options.anchorToTrayBounds
+      })
     }
     if (options.anchorToTrayBounds) {
       const b = widgetWindow.getBounds()
@@ -7017,7 +7019,7 @@ function toggleWidgetWindow(options?: { fromWorkspace?: boolean }): WidgetState 
       return closeWidgetWindow()
     }
     if (decision === 'expand') {
-      return setWidgetCompact(false)
+      return openWidgetWindow({ forceCompact: false, fromWorkspace: options?.fromWorkspace })
     }
     return openWidgetWindow({ forceCompact: false, fromWorkspace: options?.fromWorkspace })
   }
@@ -7050,7 +7052,8 @@ function toggleWidgetFromTray(trayBounds?: Electron.Rectangle): WidgetState {
 
 function setWidgetCompact(
   compact: boolean,
-  anchorTrayBounds?: Electron.Rectangle | null
+  anchorTrayBounds?: Electron.Rectangle | null,
+  options?: { relocateToCursorDisplay?: boolean }
 ): WidgetState {
   if (!widgetRequestedVisible || !widgetWindow || widgetWindow.isDestroyed()) {
     return openWidgetWindow({ forceCompact: compact, anchorToTrayBounds: anchorTrayBounds })
@@ -7078,21 +7081,39 @@ function setWidgetCompact(
   const targetH = compact ? WIDGET_COMPACT_HEIGHT : expandedH
 
   let targetPos: { x: number; y: number }
-  const trayBounds = anchorTrayBounds ?? (widgetAnchoredToTray && appTray && !appTray.isDestroyed() ? appTray.getBounds() : null)
-  if (trayBounds && trayBounds.width > 0) {
-    widgetAnchoredToTray = true
-    targetPos = computeTrayAnchorPosition(trayBounds, targetW, targetH)
+  const curDisplay =
+    screen.getDisplayNearestPoint({
+      x: Math.round(cur.x + cur.width / 2),
+      y: Math.round(cur.y + cur.height / 2)
+    }) || screen.getPrimaryDisplay()
+  const cursorForRelocate =
+    !anchorTrayBounds && options?.relocateToCursorDisplay ? getCursorScreenPointSafe() : null
+  const cursorDisplay = cursorForRelocate ? screen.getDisplayNearestPoint(cursorForRelocate) : null
+
+  if (cursorDisplay && cursorDisplay.id !== curDisplay.id) {
+    const wa = cursorDisplay.workArea
+    widgetAnchoredToTray = false
+    targetPos = clampRectIntoDisplay(
+      Math.round(wa.x + wa.width - targetW - 20),
+      Math.round(wa.y + 16),
+      targetW,
+      targetH,
+      cursorDisplay
+    )
   } else {
-    const display =
-      screen.getDisplayNearestPoint({
-        x: Math.round(cur.x + cur.width / 2),
-        y: Math.round(cur.y + cur.height / 2)
-      }) || screen.getPrimaryDisplay()
-    const wa = display.workArea
-    // Keep right edge pinned when living on right half of screen; left edge when on left half
-    const isRightHalf = cur.x + cur.width / 2 > wa.x + wa.width / 2
-    const nextX = isRightHalf ? cur.x + cur.width - targetW : cur.x
-    targetPos = clampRectIntoDisplay(nextX, cur.y, targetW, targetH, display)
+    const trayBounds =
+      anchorTrayBounds ??
+      (widgetAnchoredToTray && appTray && !appTray.isDestroyed() ? appTray.getBounds() : null)
+    if (trayBounds && trayBounds.width > 0) {
+      widgetAnchoredToTray = true
+      targetPos = computeTrayAnchorPosition(trayBounds, targetW, targetH)
+    } else {
+      const wa = curDisplay.workArea
+      // Keep right edge pinned when living on right half of screen; left edge when on left half
+      const isRightHalf = cur.x + cur.width / 2 > wa.x + wa.width / 2
+      const nextX = isRightHalf ? cur.x + cur.width - targetW : cur.x
+      targetPos = clampRectIntoDisplay(nextX, cur.y, targetW, targetH, curDisplay)
+    }
   }
 
   beginWidgetTransitionGuard()

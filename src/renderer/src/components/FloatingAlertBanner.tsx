@@ -62,15 +62,15 @@ export const FloatingAlertBanner: React.FC = () => {
   }, [hasAlert])
 
   useEffect(() => {
-    if (!current || hovered || moreOpen) return
+    if (!current || hovered || moreOpen || busy) return
     const autoCloseSeconds = current.autoCloseSeconds ?? 5
     if (autoCloseSeconds <= 0) return
     const ms = autoCloseSeconds * 1000
     const t = setTimeout(() => {
-      void window.api.dismissAlert(current.id)
+      void window.api.dismissAlert(current.id).catch(() => undefined)
     }, ms)
     return () => clearTimeout(t)
-  }, [current, hovered, moreOpen])
+  }, [current, hovered, moreOpen, busy])
 
   if (!current) {
     return <div className="h-full w-full" />
@@ -92,6 +92,8 @@ export const FloatingAlertBanner: React.FC = () => {
         await window.api.completeReminderOccurrence(current.reminderId, actionCtx)
       }
       await window.api.dismissAlert(current.id)
+    } catch (err) {
+      console.error('[FloatingAlertBanner] complete failed:', err)
     } finally {
       setBusy(false)
     }
@@ -105,6 +107,8 @@ export const FloatingAlertBanner: React.FC = () => {
         await window.api.snoozeReminderWithResult(current.reminderId, mins, actionCtx)
       }
       await window.api.dismissAlert(current.id)
+    } catch (err) {
+      console.error('[FloatingAlertBanner] snooze failed:', err)
     } finally {
       setBusy(false)
     }
@@ -118,6 +122,8 @@ export const FloatingAlertBanner: React.FC = () => {
         await window.api.setReminderPaused(current.reminderId, true, current.vaultPath ?? undefined)
       }
       await window.api.dismissAlert(current.id)
+    } catch (err) {
+      console.error('[FloatingAlertBanner] pause failed:', err)
     } finally {
       setBusy(false)
     }
@@ -131,18 +137,28 @@ export const FloatingAlertBanner: React.FC = () => {
         await window.api.stopIntervalReminder(current.reminderId, current.vaultPath ?? undefined)
       }
       await window.api.dismissAlert(current.id)
+    } catch (err) {
+      console.error('[FloatingAlertBanner] stop repeat failed:', err)
     } finally {
       setBusy(false)
     }
   }
 
   const handleOpen = async () => {
-    if (current.noteId) {
-      await window.api.showMainWindow(current.noteId)
-    } else {
-      await window.api.openWidget()
+    if (busy) return
+    setBusy(true)
+    try {
+      if (current.noteId) {
+        await window.api.showMainWindow(current.noteId)
+      } else {
+        await window.api.openWidget()
+      }
+      await window.api.dismissAlert(current.id)
+    } catch (err) {
+      console.error('[FloatingAlertBanner] open failed:', err)
+    } finally {
+      setBusy(false)
     }
-    await window.api.dismissAlert(current.id)
   }
 
   const Icon =
@@ -262,7 +278,7 @@ export const FloatingAlertBanner: React.FC = () => {
                     稍后 30 分
                   </Button>
                   {current.noteId && (
-                    <Button variant="plain" size="xs" type="button" onClick={() => void handleOpen()}>
+                    <Button variant="plain" size="xs" type="button" disabled={busy} onClick={() => void handleOpen()}>
                       <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
                       <span>关联笔记</span>
                     </Button>
@@ -297,12 +313,12 @@ export const FloatingAlertBanner: React.FC = () => {
                 </Button>
               </div>
               {current.noteId ? (
-                <Button variant="plain" size="sm" type="button" onClick={() => void handleOpen()}>
+                <Button variant="plain" size="sm" type="button" disabled={busy} onClick={() => void handleOpen()}>
                   <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
                   <span>笔记</span>
                 </Button>
               ) : (
-                <Button variant="plain" size="sm" type="button" onClick={() => void window.api.dismissAlert(current.id)}>
+                <Button variant="plain" size="sm" type="button" disabled={busy} onClick={() => void window.api.dismissAlert(current.id).catch(() => undefined)}>
                   知道了
                 </Button>
               )}
@@ -310,10 +326,10 @@ export const FloatingAlertBanner: React.FC = () => {
           )
         ) : (
           <div className="flex items-center justify-between gap-1.5">
-            <Button variant="primary" size="sm" type="button" onClick={() => void handleOpen()}>
+            <Button variant="primary" size="sm" type="button" disabled={busy} onClick={() => void handleOpen()}>
               <span>打开小工具</span>
             </Button>
-            <Button variant="secondary" size="sm" type="button" onClick={() => void window.api.dismissAlert(current.id)}>
+            <Button variant="secondary" size="sm" type="button" disabled={busy} onClick={() => void window.api.dismissAlert(current.id).catch(() => undefined)}>
               知道了
             </Button>
           </div>

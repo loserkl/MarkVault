@@ -13,6 +13,7 @@ import {
   type CronDialect
 } from '../../utils/workbenchAnalysis'
 import { SplitPane } from './SplitPane'
+import { useToolVisible } from './useToolVisible'
 import {
   downloadLocalFile,
   formatWorkbenchError,
@@ -135,6 +136,7 @@ function detectFieldMode(raw: string): FieldBuilderMode {
 }
 
 export default function CronTool(tool: WorkbenchToolProps) {
+  const visible = useToolVisible()
   const [dialect, setDialect] = useState<CronDialect>('unix')
   const [expression, setExpression] = useState('0 9 * * 1-5')
   const { copiedKey, copyText } = useCopyFeedback(tool.onToast)
@@ -146,12 +148,13 @@ export default function CronTool(tool: WorkbenchToolProps) {
   const [activeFieldIdx, setActiveFieldIdx] = useState(1)
 
   useEffect(() => {
-    if (baseTimeInput.trim()) return
+    if (!visible || baseTimeInput.trim()) return
+    setClockTick(Date.now())
     const timer = window.setInterval(() => {
       if (!document.hidden) setClockTick(Date.now())
     }, 30_000)
     return () => window.clearInterval(timer)
-  }, [baseTimeInput])
+  }, [visible, baseTimeInput])
 
   const fields = dialect === 'unix' ? UNIX_FIELDS : QUARTZ_FIELDS
   const safeFieldIdx = Math.min(activeFieldIdx, fields.length - 1)

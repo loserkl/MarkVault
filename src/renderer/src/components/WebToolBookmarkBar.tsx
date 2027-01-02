@@ -103,24 +103,27 @@ export const WebToolBookmarkBar: React.FC<WebToolBookmarkBarProps> = ({
                   />
                   <span className="truncate">{item.title}</span>
                 </button>
-                <button
-                  type="button"
+                <IconButton
+                  size="xs"
+                  nativeTooltip
+                  label="编辑书签"
                   aria-label={`编辑书签 ${item.title}`}
-                  title="编辑书签"
                   onClick={() => onEditBookmark(item)}
-                  className="h-5 px-1 text-tertiary hover:text-primary opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                  className="w-5 h-5 text-tertiary hover:text-primary hover:bg-transparent opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
                 >
                   <Pencil className="w-2.5 h-2.5" strokeWidth={1.75} />
-                </button>
-                <button
-                  type="button"
+                </IconButton>
+                <IconButton
+                  size="xs"
+                  nativeTooltip
+                  danger
+                  label="移除书签"
                   aria-label={`删除书签 ${item.title}`}
-                  title="移除书签"
                   onClick={() => onDeleteBookmark(item.id)}
-                  className="h-5 pr-1.5 pl-0.5 text-tertiary hover:text-danger opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                  className="w-5 h-5 mr-0.5 text-tertiary hover:text-danger hover:bg-transparent opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
                 >
                   <X className="w-2.5 h-2.5" strokeWidth={1.75} />
-                </button>
+                </IconButton>
               </div>
             )
           })}

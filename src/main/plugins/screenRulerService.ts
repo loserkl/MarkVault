@@ -49,11 +49,12 @@ export class ScreenRulerService {
     return this.frame?.id === id ? { buffer: this.frame.buffer, mime: 'image/bmp' } : undefined
   }
   state(): RulerState {
+    const liveWin = this.win && !this.win.isDestroyed() ? this.win : undefined
     return {
       ...this.prefs.load(),
       mode: this.count ? (this.frame ? 'inspect' : 'bar') : null,
       vertical: this.vertical,
-      scale: this.opts.display(this.win?.getBounds()).scaleFactor,
+      scale: this.opts.display(liveWin?.getBounds()).scaleFactor,
       error: this.error,
       frameUrl: this.frame ? 'capture-frame://frame/' + this.frame.id : undefined
     }
@@ -61,7 +62,9 @@ export class ScreenRulerService {
   private notify() {
     const s = this.state()
     this.opts.notify(s)
-    this.win?.webContents.send('ruler:changed', s)
+    if (this.win && !this.win.isDestroyed() && !this.win.webContents?.isDestroyed?.()) {
+      this.win.webContents.send('ruler:changed', s)
+    }
   }
   close(delay = false) {
     this.operation++
@@ -104,7 +107,10 @@ export class ScreenRulerService {
     win.setBounds(bounds)
   }
   reposition() {
-    if (!this.win) return
+    if (!this.win || this.win.isDestroyed()) {
+      this.win = undefined
+      return
+    }
     if (this.frame) {
       this.close()
       this.notify()
@@ -200,7 +206,7 @@ export class ScreenRulerService {
       if (typeof v.opacity === 'number' && Number.isFinite(v.opacity)) p.opacity = clamp(v.opacity, 0.4, 0.95)
       if (typeof v.rootSize === 'number' && Number.isFinite(v.rootSize)) p.rootSize = clamp(v.rootSize, 1, 200)
       this.prefs.save(p)
-    } else if (win && !this.frame) {
+    } else if (win && !win.isDestroyed() && !this.frame) {
       let b = win.getBounds()
       if (a.type === 'rotate') {
         b = { x: b.x, y: b.y, width: b.height, height: b.width }

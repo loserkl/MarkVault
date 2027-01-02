@@ -85,13 +85,31 @@ export class AiIndexManager {
   }
 
   public resetForVaultChange(): void {
-    this.pause()
+    for (const request of this.noteRequests.values()) request.abort()
+    this.noteRequests.clear()
+    for (const timer of this.debounceTimers.values()) clearTimeout(timer)
+    this.debounceTimers.clear()
+    if (this.controller) {
+      this.controller.abort()
+      this.controller = null
+    }
+    this.state = 'idle'
+    this.lastError = undefined
     this.releaseIdleResources()
     this.store?.close()
     this.store = null
     this.storeDir = ''
-    this.state = 'idle'
-    this.lastError = undefined
+    this.deps.onStatusChanged?.({
+      enabled: Boolean(this.deps.getAiConfig().features?.semanticIndex),
+      state: 'idle',
+      totalNotes: 0,
+      indexedNotes: 0,
+      totalChunks: 0,
+      vectorCount: 0,
+      embeddingModel: '',
+      dbSizeBytes: 0,
+      lastUpdatedAt: null
+    })
   }
 
   public getStatus(): AiIndexStatus {

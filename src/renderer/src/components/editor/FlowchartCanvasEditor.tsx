@@ -420,6 +420,13 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
   const sectionInputRef = useRef<HTMLInputElement | null>(null)
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const lastEditTokenRef = useRef(data.editToken)
+  const dividerDragCleanupRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    return () => {
+      dividerDragCleanupRef.current?.()
+    }
+  }, [])
 
   useEffect(() => {
     if (!editing) setDraft(data.title)
@@ -475,22 +482,28 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
       return Math.round(Math.max(minRatio, Math.min(maxRatio, raw)) * 1000) / 1000
     }
     let latestRatio = data.dividers[idx]
+    dividerDragCleanupRef.current?.()
     setDraggingDivider({ idx, ratio: latestRatio })
 
     const onMove = (ev: PointerEvent) => {
       latestRatio = computeRatio(ev.clientX, ev.clientY)
       setDraggingDivider({ idx, ratio: latestRatio })
     }
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', onUp)
+      dividerDragCleanupRef.current = null
+    }
+    const onUp = () => {
+      cleanup()
       setDraggingDivider(null)
       if (Math.abs(latestRatio - data.dividers[idx]) >= 0.002) {
         const next = data.dividers.map((v, i) => (i === idx ? latestRatio : v))
         actionsRef?.current.updateSubgraphDividers(data.sgId, next)
       }
     }
+    dividerDragCleanupRef.current = cleanup
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
     window.addEventListener('pointercancel', onUp)
@@ -3918,6 +3931,16 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     }
   }
 
+  const copiedSourceTimerRef = useRef<number | null>(null)
+  useEffect(() => {
+    return () => {
+      if (copiedSourceTimerRef.current !== null) {
+        window.clearTimeout(copiedSourceTimerRef.current)
+        copiedSourceTimerRef.current = null
+      }
+    }
+  }, [])
+
   const handleCopyMermaid = useCallback(() => {
     const current = graphRef.current
     if (!current) return
@@ -3926,7 +3949,13 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     void copyTextToClipboard(text).then((ok) => {
       if (!ok) return
       setCopiedSource(true)
-      window.setTimeout(() => setCopiedSource(false), 1600)
+      if (copiedSourceTimerRef.current !== null) {
+        window.clearTimeout(copiedSourceTimerRef.current)
+      }
+      copiedSourceTimerRef.current = window.setTimeout(() => {
+        copiedSourceTimerRef.current = null
+        setCopiedSource(false)
+      }, 1600)
     })
   }, [flushEmit])
 
@@ -4300,6 +4329,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                 placeholder="例如：用户下单后校验库存，充足则扣减并发货，不足则通知补货并退款"
                 className="w-full rounded-lg border border-separator-strong bg-sidebar px-2.5 py-2 text-footnote text-primary outline-none focus:border-accent select-text"
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
                   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                     e.preventDefault()
                     void handleAiGenerate()
@@ -4448,11 +4478,14 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                     placeholder="泳道名称，回车创建…"
                     className="w-full rounded-md border border-separator-strong bg-window px-2 py-1 text-caption text-primary outline-none focus:border-accent select-text"
                     onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return
                       if (e.key === 'Enter' && newGroupName.trim()) {
                         addSwimlaneAt(undefined, { title: newGroupName.trim() })
                         setNewGroupName('')
                         setAddingGroup(false)
                       } else if (e.key === 'Escape') {
+                        e.preventDefault()
+                        e.stopPropagation()
                         setAddingGroup(false)
                       }
                     }}
@@ -4507,26 +4540,26 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                           </span>
                           <span className="text-micro text-tertiary tabular-nums shrink-0">{count}</span>
                         </button>
-                        <button
-                          type="button"
-                          title={sg.locked ? '解锁泳道位置' : '锁定泳道位置防误拖'}
+                        <IconButton
+                          size="xs"
+                          label={sg.locked ? '解锁泳道位置' : '锁定泳道位置防误拖'}
+                          active={Boolean(sg.locked)}
                           onClick={() => handleToggleSwimlaneLock(sg.id)}
-                          className="text-tertiary hover:text-primary shrink-0 cursor-pointer"
                         >
                           {sg.locked ? (
                             <Lock className="w-3 h-3 text-accent" strokeWidth={1.75} />
                           ) : (
                             <Unlock className="w-3 h-3" strokeWidth={1.75} />
                           )}
-                        </button>
-                        <button
-                          type="button"
-                          title="删除泳道（保留内部节点）"
+                        </IconButton>
+                        <IconButton
+                          size="xs"
+                          label="删除泳道（保留内部节点）"
+                          danger
                           onClick={() => handleDeleteSubgraph(sg.id)}
-                          className="text-tertiary hover:text-danger shrink-0 cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" strokeWidth={1.75} />
-                        </button>
+                        </IconButton>
                       </div>
                     )
                   })}
@@ -4954,6 +4987,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                     }
                   }}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
                     if (e.key === 'Escape') {
                       e.preventDefault()
                       e.stopPropagation()

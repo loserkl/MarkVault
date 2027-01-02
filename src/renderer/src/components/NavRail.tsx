@@ -10,7 +10,7 @@ import { resolveTagColor } from '../utils/tagColor'
 import { useToast } from '../ui'
 import { FeatureBoundary } from '../ui/FeatureBoundary'
 import { PluginIcon } from './PluginIcon'
-import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu, Tooltip } from '../ui'
+import { Button, IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu, Tooltip } from '../ui'
 import type { UnifiedSidebarProps } from './UnifiedSidebar'
 
 const PluginRenameDialog = lazy(() => import('./PluginRenameDialog'))
@@ -312,17 +312,18 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
               </span>
             </div>
             {selection.type === 'tag' && (
-              <button
+              <Button
                 type="button"
-                data-composite-row
+                variant="plain"
+                size="xs"
                 onClick={() => {
                   onSelectNav({ type: 'tree' })
                   setTagMenuOpen(false)
                 }}
-                className="mv-keyboard-focus rounded-md px-1.5 py-0.5 text-caption font-medium text-accent hover:bg-accent-soft transition-colors"
+                className="text-accent hover:bg-accent-soft"
               >
                 清除筛选
-              </button>
+              </Button>
             )}
           </div>
 
@@ -337,6 +338,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                   value={tagFilterQuery}
                   onChange={(e) => setTagFilterQuery(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
                     if (e.key === 'Escape' && tagFilterQuery) {
                       e.preventDefault()
                       e.stopPropagation()

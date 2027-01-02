@@ -23,6 +23,7 @@ interface WebhookChannelsSectionProps {
 interface DraftState {
   id?: string
   provider: WebhookProvider
+  originalProvider?: WebhookProvider
   name: string
   webhookUrl: string
   secret: string
@@ -101,6 +102,7 @@ export const WebhookChannelsSection: React.FC<WebhookChannelsSectionProps> = ({ 
     setDraft({
       id: channel.id,
       provider: channel.provider,
+      originalProvider: channel.provider,
       name: channel.name,
       webhookUrl: '',
       secret: '',
@@ -115,6 +117,11 @@ export const WebhookChannelsSection: React.FC<WebhookChannelsSectionProps> = ({ 
   const handleSave = useCallback(async () => {
     if (!draft) return
     setFormError(null)
+    const sameProviderAsOriginal = Boolean(draft.id && draft.provider === draft.originalProvider)
+    if (draft.id && !sameProviderAsOriginal && !draft.webhookUrl.trim()) {
+      setFormError('切换机器人平台后请填写新的 Webhook 地址')
+      return
+    }
     setSaving(true)
     try {
       const next = await window.api.upsertWebhookChannel({
@@ -130,7 +137,9 @@ export const WebhookChannelsSection: React.FC<WebhookChannelsSectionProps> = ({ 
             ? ''
             : draft.secret.trim()
               ? draft.secret.trim()
-              : undefined
+              : sameProviderAsOriginal
+                ? undefined
+                : ''
       })
       setChannels(next)
       setDraft(null)
@@ -362,7 +371,7 @@ export const WebhookChannelsSection: React.FC<WebhookChannelsSectionProps> = ({ 
               type="password"
               autoComplete="off"
               placeholder={
-                draft.id && draft.hasExistingUrl
+                draft.id && draft.provider === draft.originalProvider && draft.hasExistingUrl
                   ? '留空保留已保存的地址，或粘贴新地址覆盖'
                   : activeMeta.urlPlaceholder
               }
@@ -383,7 +392,7 @@ export const WebhookChannelsSection: React.FC<WebhookChannelsSectionProps> = ({ 
                   autoComplete="off"
                   disabled={draft.clearSecret}
                   placeholder={
-                    draft.id && draft.hasExistingSecret
+                    draft.id && draft.provider === draft.originalProvider && draft.hasExistingSecret
                       ? draft.clearSecret
                         ? '保存后将清除现有密钥'
                         : '留空保留已保存的密钥'
@@ -395,7 +404,7 @@ export const WebhookChannelsSection: React.FC<WebhookChannelsSectionProps> = ({ 
                     setDraft((prev) => (prev ? { ...prev, secret: e.target.value } : null))
                   }
                 />
-                {draft.id && draft.hasExistingSecret && (
+                {draft.id && draft.provider === draft.originalProvider && draft.hasExistingSecret && (
                   <label className="inline-flex items-center gap-2 text-caption text-secondary cursor-pointer">
                     <Switch
                       ariaLabel="清除已保存的签名密钥"

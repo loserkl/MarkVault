@@ -56,7 +56,16 @@ import {
   formatFindMatchesAsPlainText,
   pushFindHistory
 } from '@shared/webToolFind'
-import { Button, IconButton, PluginSheet, StandalonePluginContext, Switch } from '../ui'
+import {
+  Button,
+  hasOpenPortalMenu,
+  IconButton,
+  isPageGuideTourOpen,
+  PluginSheet,
+  StandalonePluginContext,
+  Switch
+} from '../ui'
+import { isConfirmDialogOpen, isHotkeyRecordingActive } from '../hooks/useHotkeys'
 import { copyTextToClipboard } from '../utils/clipboardWrite'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import { WebToolActionDrawer } from './WebToolActionDrawer'
@@ -625,6 +634,14 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
     if (!open || !visible) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      if (
+        isConfirmDialogOpen() ||
+        hasOpenPortalMenu() ||
+        isPageGuideTourOpen() ||
+        isHotkeyRecordingActive()
+      ) {
+        return
+      }
       const mod = (event.metaKey && !event.ctrlKey) || (event.ctrlKey && !event.metaKey)
       if (mod && event.shiftKey && !event.altKey && event.code === 'KeyW') {
         event.preventDefault()
@@ -1738,21 +1755,22 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
                   </button>
                 )}
                 {!isLocalHtml && !addressEditing && (
-                  <button
-                    type="button"
+                  <IconButton
+                    size="xs"
+                    nativeTooltip
                     data-web-tool-bookmark-trigger
+                    label={activeBookmark ? `已收藏：${activeBookmark.title}（点击编辑或移除）` : '收藏当前页为常用子书签'}
                     aria-label={activeBookmark ? '编辑当前页子书签' : '收藏当前页为子书签'}
-                    title={activeBookmark ? `已收藏：${activeBookmark.title}（点击编辑或移除）` : '收藏当前页为常用子书签'}
                     onClick={() => void handleToggleCurrentBookmark()}
-                    className={`shrink-0 transition-colors ${
-                      activeBookmark ? 'text-warning' : 'text-tertiary hover:text-primary'
+                    className={`w-5 h-5 hover:bg-transparent ${
+                      activeBookmark ? 'text-warning hover:text-warning' : 'text-tertiary hover:text-primary'
                     }`}
                   >
                     <Star
                       className={`w-3 h-3 ${activeBookmark ? 'fill-current' : ''}`}
                       strokeWidth={1.75}
                     />
-                  </button>
+                  </IconButton>
                 )}
               </div>
               <IconButton size="xs" label={isLocalHtml ? '复制本地文件路径' : '复制网址'} onClick={copyUrl}>
@@ -2066,14 +2084,15 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
                       placeholder={credEditingId ? '留空则保留当前已加密密码' : '输入登录密码'}
                       className="w-full h-7 pl-2 pr-7 rounded-md border border-separator bg-window text-primary focus:outline-none focus:border-accent select-text"
                     />
-                    <button
-                      type="button"
-                      aria-label={credShowPwd ? '隐藏密码' : '显示密码'}
+                    <IconButton
+                      size="xs"
+                      nativeTooltip
+                      label={credShowPwd ? '隐藏密码' : '显示密码'}
                       onClick={() => setCredShowPwd((v) => !v)}
-                      className="absolute right-1.5 text-tertiary hover:text-primary"
+                      className="absolute right-1 w-5 h-5 text-tertiary hover:text-primary hover:bg-transparent"
                     >
-                      {credShowPwd ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                    </button>
+                      {credShowPwd ? <EyeOff className="w-3.5 h-3.5" strokeWidth={1.75} /> : <Eye className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    </IconButton>
                   </div>
                 </label>
                 <label className="flex flex-col gap-1 min-w-0">

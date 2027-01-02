@@ -540,7 +540,7 @@ export function OrbPluginMenuWindow() {
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || shortcutTarget || renameTarget) return
+      if (event.isComposing || event.keyCode === 229 || shortcutTarget || renameTarget) return
       if (dragRef.current?.active) {
         if (event.key === 'Escape') {
           event.preventDefault()
@@ -587,12 +587,15 @@ export function OrbPluginMenuWindow() {
         }
         return
       }
+      const inFilledSearch = event.target === searchRef.current && query.length > 0
       if (event.key === 'ArrowRight') {
+        if (inFilledSearch) return
         event.preventDefault()
         setKbNavActive(true)
         scrollOnActiveRef.current = true
         setActiveIndex((prev) => Math.min(gridItems.length - 1, prev + 1))
       } else if (event.key === 'ArrowLeft') {
+        if (inFilledSearch) return
         event.preventDefault()
         setKbNavActive(true)
         scrollOnActiveRef.current = true

@@ -806,7 +806,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onToast('已放弃未保存的同步修改', 'info')
   }
 
+  const aiFetchSeqRef = useRef(0)
+  const aiTestSeqRef = useRef(0)
+
   const loadProfileIntoDraft = (cfg: AiConfig, profile: AiProfile) => {
+    aiFetchSeqRef.current += 1
+    aiTestSeqRef.current += 1
+    setFetchingAiModels(false)
+    setTestingAi(false)
     setEditingProfileId(profile.id)
     setAiProfileName(profile.name)
     setAiSavedModels(profile.savedModels ?? (profile.model ? [profile.model] : []))
@@ -1354,6 +1361,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleStartNewAiProfile = () => {
     if (!savedAiCfg) return
+    aiFetchSeqRef.current += 1
+    aiTestSeqRef.current += 1
+    setFetchingAiModels(false)
+    setTestingAi(false)
     const usedProviders = new Set((savedAiCfg.profiles ?? []).map((p) => p.provider))
     const suggestedPreset =
       AI_PROVIDER_PRESETS.find((p) => p.id !== 'custom' && !usedProviders.has(p.id)) ??
@@ -1460,6 +1471,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           ? ''
           : aiKeyInput.trim() || undefined
     const effectiveClearKey = opts?.apiKeyOverride !== undefined ? false : clearAiKey
+    const seq = ++aiFetchSeqRef.current
     setFetchingAiModels(true)
     if (!opts?.silent) setAiModelsNote(null)
     try {
@@ -1470,6 +1482,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         profileId: editingProfileId && editingProfileId !== '__new__' ? editingProfileId : undefined,
         provider: aiCfg?.provider
       })
+      if (seq !== aiFetchSeqRef.current) return
       if (res.ok && res.models.length > 0) {
         setAiModels(res.models)
         setAiModelsNote({ ok: true, msg: res.message })
@@ -1494,13 +1507,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setAiModelsNote({ ok: false, msg: res.message })
       }
     } catch (err) {
+      if (seq !== aiFetchSeqRef.current) return
       setAiModels([])
       setAiModelsNote({
         ok: false,
         msg: err instanceof Error ? err.message : String(err)
       })
     } finally {
-      setFetchingAiModels(false)
+      if (seq === aiFetchSeqRef.current) setFetchingAiModels(false)
     }
   }
 
@@ -1523,6 +1537,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleTestAi = async () => {
     if (!aiCfg) return
+    const seq = ++aiTestSeqRef.current
     setTestingAi(true)
     setAiTestResult(null)
     try {
@@ -1534,14 +1549,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         profileId: editingProfileId && editingProfileId !== '__new__' ? editingProfileId : undefined,
         provider: aiCfg.provider
       })
+      if (seq !== aiTestSeqRef.current) return
       setAiTestResult({
         ok: res.ok,
         msg: res.message
       })
     } catch (err) {
+      if (seq !== aiTestSeqRef.current) return
       setAiTestResult({ ok: false, msg: formatIpcError(err) })
     } finally {
-      setTestingAi(false)
+      if (seq === aiTestSeqRef.current) setTestingAi(false)
     }
   }
 
@@ -2111,6 +2128,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               value={deviceName}
                               onBlur={() => void handleSaveDeviceName()}
                               onKeyDown={(event) => {
+                                if (event.nativeEvent.isComposing || event.keyCode === 229) return
                                 if (event.key === 'Enter') event.currentTarget.blur()
                               }}
                               onChange={(e) => setDeviceName(e.target.value)}
@@ -4263,6 +4281,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             value={customFeedInput}
                             onChange={(e) => setCustomFeedInput(e.target.value)}
                             onKeyDown={(e) => {
+                              if (e.nativeEvent.isComposing || e.keyCode === 229) return
                               if (e.key === 'Enter' && customFeedInput.trim() && !savingFeedUrl && !updateBusy) {
                                 void handleSaveCustomFeed(customFeedInput, true)
                               }

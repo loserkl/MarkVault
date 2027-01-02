@@ -627,8 +627,14 @@ export const HomeDashboard = memo(function HomeDashboard({
   useEffect(() => {
     if (!reminderSelectMode || !active) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], [data-portal-menu="true"]')) return
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      if (
+        document.activeElement?.closest('[data-hotkey-recording="true"]') ||
+        document.querySelector('[data-hotkey-recording="true"]') ||
+        document.querySelector('[role="dialog"], [role="alertdialog"], [data-portal-menu="true"]')
+      ) {
+        return
+      }
       if (event.key === 'Escape') {
         event.preventDefault()
         exitReminderSelectMode()

@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react'
 import { Sheet, type SheetProps } from './Sheet'
-import { isConfirmDialogOpen, matchesHotkey } from '../hooks/useHotkeys'
+import { isConfirmDialogOpen, isHotkeyRecordingActive, matchesHotkey } from '../hooks/useHotkeys'
 import { hasOpenPortalMenu } from './Menu'
+import { isPageGuideTourOpen } from './PageGuide'
 import { shortcut } from '../data/shortcuts'
 import { getPluginPageGuide } from '../data/pageGuides'
 
@@ -71,7 +72,14 @@ export function PluginSheet({
     if (!open) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
-      if (isConfirmDialogOpen() || hasOpenPortalMenu()) return
+      if (
+        isConfirmDialogOpen() ||
+        hasOpenPortalMenu() ||
+        isPageGuideTourOpen() ||
+        isHotkeyRecordingActive()
+      ) {
+        return
+      }
       const operation = matchesHotkey(event, shortcut('pluginRun'))
         ? onPrimaryRef.current
         : matchesHotkey(event, shortcut('find'))

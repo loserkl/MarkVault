@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import {
   Bell,
   Check,
@@ -43,22 +43,29 @@ export const AiActionCard: React.FC<AiActionCardProps> = ({
   onEditPlugin
 }) => {
   const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
   const createdPluginToken = plan.undoTokens?.find((t) => t.kind === 'create_plugin')
 
   const handleExec = async () => {
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     try {
       await onExecute(plan)
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
 
   const handleUndo = async () => {
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     try {
       await onUndo(plan)
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }

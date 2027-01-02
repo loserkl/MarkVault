@@ -58,13 +58,14 @@ export const DiskCategoryView: React.FC<DiskCategoryViewProps> = ({
             </div>
           </div>
           {activeCategory && (
-            <button
-              type="button"
+            <Button
+              variant="link"
+              size="xs"
+              className="h-auto px-0 shrink-0"
               onClick={() => onSelectCategory(null)}
-              className="text-caption text-accent hover:underline shrink-0"
             >
               清除筛选
-            </button>
+            </Button>
           )}
         </div>
 

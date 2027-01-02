@@ -27,6 +27,10 @@ export default function ShelfWindow({ tool }: { tool?: WorkbenchToolProps }) {
   const [message, tell] = useState('')
   const [settings, prefs] = useState(false)
   const [dragging, drag] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
+  const mountedRef = useRef(true)
+  const reqSeqRef = useRef(0)
   const last = useRef('')
   const dock = !tool
   const all = view?.items ?? []
@@ -35,19 +39,36 @@ export default function ShelfWindow({ tool }: { tool?: WorkbenchToolProps }) {
   const summary = shelfSummary(rows)
   const p = view?.prefs
   const fail = (e: unknown) => tell(e instanceof Error ? e.message : '操作失败')
-  async function act(a: ShelfAction) {
+  async function act(a: ShelfAction, nested = false) {
+    const isMutation = !nested && a.type !== 'state' && a.type !== 'expand' && a.type !== 'collapse'
+    if (isMutation && busyRef.current) return
+    const seq = ++reqSeqRef.current
+    if (isMutation) {
+      busyRef.current = true
+      setBusy(true)
+    }
     try {
       const next = await window.api.shelfAction(a)
-      set(next)
+      if (!mountedRef.current) return
+      if (reqSeqRef.current === seq) {
+        set(next)
+      }
       if (a.type === 'remove' || a.type === 'clear') select([])
       if (a.type === 'copy') tell('已复制文件')
       else if (a.type !== 'state') tell('')
     } catch (err) {
-      fail(err)
+      if (mountedRef.current) fail(err)
+    } finally {
+      if (isMutation) {
+        busyRef.current = false
+        if (mountedRef.current) setBusy(false)
+      }
     }
   }
   useEffect(() => {
+    mountedRef.current = true
     const off = window.api.onShelfChanged((s) => {
+      reqSeqRef.current += 1
       set(s)
       select((ids) => ids.filter((id) => s.items.some((i) => i.id === id)))
     })
@@ -55,6 +76,8 @@ export default function ShelfWindow({ tool }: { tool?: WorkbenchToolProps }) {
     refresh()
     window.addEventListener('focus', refresh)
     return () => {
+      mountedRef.current = false
+      reqSeqRef.current += 1
       off()
       window.removeEventListener('focus', refresh)
     }
@@ -64,41 +87,76 @@ export default function ShelfWindow({ tool }: { tool?: WorkbenchToolProps }) {
     if (h?.kind !== 'universal-box-stash' || h.id === last.current) return
     last.current = h.id
     tool?.onConsumeHandoff?.(h.id)
-    if (h.filePaths?.length) window.api.addShelfPaths(h.filePaths).then(set).catch(fail)
-    else if (h.dataUrl || h.text)
+    if (h.filePaths?.length) {
+      const seq = ++reqSeqRef.current
+      window.api
+        .addShelfPaths(h.filePaths)
+        .then((next) => {
+          if (reqSeqRef.current === seq) set(next)
+        })
+        .catch(fail)
+    } else if (h.dataUrl || h.text)
       void act({ type: 'stage', kind: h.dataUrl ? 'image' : 'text', value: h.dataUrl || h.text || '' })
   }, [tool?.handoff])
   async function drop(dt: DataTransfer) {
     drag(false)
+    if (busyRef.current) return
+    busyRef.current = true
+    setBusy(true)
     tell('')
-    const files = Array.from(dt.files)
-    const refs = files.map((f) => window.api.getPathForFile(f))
-    const text = dt.getData('text/plain') || dt.getData('text/uri-list')
-    if (refs.some(Boolean)) set(await window.api.addShelfPaths(refs.filter(Boolean)))
-    for (const [i, f] of files.entries())
-      if (!refs[i] && f.type.startsWith('image/'))
-        await act({ type: 'stage', kind: 'image', value: await dataUrl(f) })
-    if (!files.length && text) await act({ type: 'stage', kind: 'text', value: text })
+    try {
+      const files = Array.from(dt.files)
+      const refs = files.map((f) => window.api.getPathForFile(f))
+      const text = dt.getData('text/plain') || dt.getData('text/uri-list')
+      if (refs.some(Boolean)) {
+        const seq = ++reqSeqRef.current
+        const next = await window.api.addShelfPaths(refs.filter(Boolean))
+        if (reqSeqRef.current === seq) set(next)
+      }
+      for (const [i, f] of files.entries())
+        if (!refs[i] && f.type.startsWith('image/'))
+          await act({ type: 'stage', kind: 'image', value: await dataUrl(f) }, true)
+      if (!files.length && text) await act({ type: 'stage', kind: 'text', value: text }, true)
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
   }
   async function insert() {
-    for (let i = 0; i < ids.length; i += 4) {
-      const payload = await window.api.shelfAttachments(ids.slice(i, i + 4))
-      const result = await window.api.insertPluginWithAttachments(payload)
-      if (!result.ok) throw new Error(result.error || '无法插入附件')
+    if (busyRef.current) return
+    busyRef.current = true
+    setBusy(true)
+    try {
+      for (let i = 0; i < ids.length; i += 4) {
+        const payload = await window.api.shelfAttachments(ids.slice(i, i + 4))
+        const result = await window.api.insertPluginWithAttachments(payload)
+        if (!result.ok) throw new Error(result.error || '无法插入附件')
+      }
+      tell('已插入笔记')
+    } finally {
+      busyRef.current = false
+      setBusy(false)
     }
-    tell('已插入笔记')
   }
   async function stash() {
-    if (rows.some((i) => i.temporary)) throw new Error('请先将临时文件保存到本地，以免引用失效')
-    const ok = await tool?.onOpenPluginWithHandoff?.('builtin.universal-box', {
-      id: crypto.randomUUID(),
-      sourcePluginId: tool.pluginId,
-      kind: 'universal-box-stash',
-      itemKind: 'file',
-      filePaths: rows.map((r) => r.path),
-      createdAt: Date.now()
-    })
-    if (!ok) throw new Error('请先安装并开启万能收纳盒')
+    if (busyRef.current) return
+    busyRef.current = true
+    setBusy(true)
+    try {
+      if (rows.some((i) => i.temporary)) throw new Error('请先将临时文件保存到本地，以免引用失效')
+      const ok = await tool?.onOpenPluginWithHandoff?.('builtin.universal-box', {
+        id: crypto.randomUUID(),
+        sourcePluginId: tool.pluginId,
+        kind: 'universal-box-stash',
+        itemKind: 'file',
+        filePaths: rows.map((r) => r.path),
+        createdAt: Date.now()
+      })
+      if (!ok) throw new Error('请先安装并开启万能收纳盒')
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
   }
   const groups = p?.grouped ? [...groupShelfItems(all).values()] : [all]
   return (
@@ -142,7 +200,7 @@ export default function ShelfWindow({ tool }: { tool?: WorkbenchToolProps }) {
               选项
             </Button>
             {view?.undoUntil && (
-              <Button size="sm" variant="plain" onClick={() => act({ type: 'undo' })}>
+              <Button size="sm" variant="plain" disabled={busy} onClick={() => act({ type: 'undo' })}>
                 撤销
               </Button>
             )}
@@ -150,7 +208,7 @@ export default function ShelfWindow({ tool }: { tool?: WorkbenchToolProps }) {
               size="sm"
               className="ml-auto"
               variant="plain"
-              disabled={!all.length}
+              disabled={busy || !all.length}
               onClick={() => act({ type: 'clear' })}
             >
               清空
@@ -225,7 +283,7 @@ export default function ShelfWindow({ tool }: { tool?: WorkbenchToolProps }) {
                         {i.isDirectory ? '文件夹' : bytes(i.size)} · {i.temporary ? '临时文件' : i.parentDir}
                       </p>
                     </div>
-                    <IconButton size="xs" label="移除此项" onClick={() => act({ type: 'remove', ids: [i.id] })}>
+                    <IconButton size="xs" label="移除此项" disabled={busy} onClick={() => act({ type: 'remove', ids: [i.id] })}>
                       <X className="w-3.5 h-3.5" strokeWidth={1.75} />
                     </IconButton>
                   </div>
@@ -246,21 +304,21 @@ export default function ShelfWindow({ tool }: { tool?: WorkbenchToolProps }) {
               </span>
             </div>
             <div className="flex gap-1.5 flex-wrap">
-              <Button size="sm" disabled={!ids.length} variant="primary" onClick={() => act({ type: 'copy', ids })}>
+              <Button size="sm" disabled={busy || !ids.length} variant="primary" onClick={() => act({ type: 'copy', ids })}>
                 复制文件
               </Button>
-              <Button size="sm" disabled={!ids.length} onClick={() => act({ type: 'zip', ids })}>
+              <Button size="sm" disabled={busy || !ids.length} onClick={() => act({ type: 'zip', ids })}>
                 打包 ZIP
               </Button>
-              <Button size="sm" disabled={!ids.length} onClick={() => act({ type: 'save-zip', ids })}>
+              <Button size="sm" disabled={busy || !ids.length} onClick={() => act({ type: 'save-zip', ids })}>
                 另存 ZIP
               </Button>
               {!dock && (
                 <>
-                  <Button size="sm" disabled={!ids.length} onClick={() => stash().catch(fail)}>
+                  <Button size="sm" disabled={busy || !ids.length} onClick={() => stash().catch(fail)}>
                     入盒
                   </Button>
-                  <Button size="sm" disabled={!ids.length || !tool?.hasActiveNote} onClick={() => insert().catch(fail)}>
+                  <Button size="sm" disabled={busy || !ids.length || !tool?.hasActiveNote} onClick={() => insert().catch(fail)}>
                     插入笔记
                   </Button>
                 </>

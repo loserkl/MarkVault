@@ -65,6 +65,8 @@ export default function StickyNoteWindow() {
   const [menu, setMenu] = useState<'theme' | 'more' | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [actionBusy, setActionBusy] = useState(false)
+  const actionBusyRef = useRef(false)
   const more = useRef<HTMLButtonElement>(null)
   const color = useRef<HTMLButtonElement>(null)
   const pending = useRef(0)
@@ -86,6 +88,13 @@ export default function StickyNoteWindow() {
   // Send each edit immediately. The main process owns disk coalescing and flushes on close.
   // Never replace local input with the response to an earlier keystroke.
   async function run(action: StickyAction) {
+    const isBlockingAction =
+      action.type === 'note' || action.type === 'archive' || action.type === 'delete'
+    if (isBlockingAction) {
+      if (actionBusyRef.current) return
+      actionBusyRef.current = true
+      setActionBusy(true)
+    }
     const seq = ++version.current
     pending.current++
     setNotice('')
@@ -100,7 +109,13 @@ export default function StickyNoteWindow() {
       }
     } catch (err) {
       if (seq === version.current) setError(message(err))
-    } finally { pending.current-- }
+    } finally {
+      pending.current--
+      if (isBlockingAction) {
+        actionBusyRef.current = false
+        setActionBusy(false)
+      }
+    }
   }
   if (!note) return error ? <p role="alert" className="p-3 text-footnote text-danger">{error}</p> : null
   const update = (patch: Partial<StickyNote>) => {
@@ -138,7 +153,7 @@ export default function StickyNoteWindow() {
       </IconButton>
       {!note.collapsed && <IconButton size="xs" nativeTooltip label="更多操作" ref={more}
         onClick={() => setMenu(menu === 'more' ? null : 'more')}><Ellipsis size={15} strokeWidth={1.75} /></IconButton>}
-      <IconButton size="xs" nativeTooltip label="归档并关闭" onClick={() => void run({ type: 'archive', id })}><X size={14} strokeWidth={1.75} /></IconButton>
+      <IconButton size="xs" nativeTooltip label="归档并关闭" disabled={actionBusy} onClick={() => void run({ type: 'archive', id })}><X size={14} strokeWidth={1.75} /></IconButton>
     </header>
     {!note.collapsed && <>
       {(error || notice) && <div role="status" className={`flex items-center gap-1.5 border-b border-separator px-2.5 py-1 text-caption ${error ? 'bg-danger-soft text-danger' : 'bg-subtle text-secondary'}`}>
@@ -166,9 +181,9 @@ export default function StickyNoteWindow() {
         </div>
         <MenuSeparator />
         <MenuItem label="复制全部" disabled={!note.text} onSelect={() => void run({ type: 'copy', id })} />
-        <MenuItem label="转为 MarkVault 笔记" disabled={!note.text.trim()} onSelect={() => void run({ type: 'note', id })} />
-        <MenuItem icon={<Archive size={13} strokeWidth={1.75} />} label="归档并关闭" onSelect={() => void run({ type: 'archive', id })} />
-        <MenuItem danger label="移入回收站" onSelect={() => void run({ type: 'delete', id })} />
+        <MenuItem label="转为 MarkVault 笔记" disabled={actionBusy || !note.text.trim()} onSelect={() => void run({ type: 'note', id })} />
+        <MenuItem icon={<Archive size={13} strokeWidth={1.75} />} label="归档并关闭" disabled={actionBusy} onSelect={() => void run({ type: 'archive', id })} />
+        <MenuItem danger label="移入回收站" disabled={actionBusy} onSelect={() => void run({ type: 'delete', id })} />
       </Popover>
     </>}
   </main>

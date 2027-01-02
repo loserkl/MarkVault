@@ -21,7 +21,8 @@ import {
   Undo2
 } from 'lucide-react'
 import type { OcrRegion } from '@shared/workbenchTypes'
-import { Button, Checkbox, IconButton, SegmentedControl, Select, Switch } from '../../ui'
+import { Button, Checkbox, hasOpenPortalMenu, IconButton, isPageGuideTourOpen, SegmentedControl, Select, Switch } from '../../ui'
+import { isConfirmDialogOpen, isHotkeyRecordingActive } from '../../hooks/useHotkeys'
 import { registerMemoryCache } from '../../utils/cacheRegistry'
 import { cropImageDataUrl, imageFileToPng, rotateImageDataUrl } from './imageUtils'
 import { SplitPane } from './SplitPane'
@@ -603,6 +604,17 @@ export default function OcrTool(tool: WorkbenchToolProps) {
   useEffect(() => {
     if (!cropMode) return
     const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.keyCode === 229 ||
+        isConfirmDialogOpen() ||
+        hasOpenPortalMenu() ||
+        isPageGuideTourOpen() ||
+        isHotkeyRecordingActive()
+      ) {
+        return
+      }
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()

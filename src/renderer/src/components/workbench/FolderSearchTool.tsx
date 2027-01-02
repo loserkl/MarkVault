@@ -115,7 +115,7 @@ import {
   Switch,
   useDelayedLoading
 } from '../../ui'
-import { isConfirmDialogOpen } from '../../hooks/useHotkeys'
+import { isConfirmDialogOpen, isHotkeyRecordingActive } from '../../hooks/useHotkeys'
 import { registerMemoryCache } from '../../utils/cacheRegistry'
 import { formatRelativeTime } from '../../utils/format'
 import { scrollItemIntoView } from '../../utils/scrollItemIntoView'
@@ -1174,6 +1174,17 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   useEffect(() => {
     if (!visible || shortcutOpen) return
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        isConfirmDialogOpen() ||
+        hasOpenPortalMenu() ||
+        isPageGuideTourOpen() ||
+        isHotkeyRecordingActive()
+      ) {
+        return
+      }
       if ((event.metaKey || event.ctrlKey) && !event.altKey) {
         const k = event.key.toLowerCase()
         if ((event.shiftKey && k === 'g') || (!event.shiftKey && k === 'l')) {

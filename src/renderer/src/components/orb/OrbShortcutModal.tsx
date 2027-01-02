@@ -128,7 +128,9 @@ export function OrbShortcutModal({
   return (
     <div
       className="mv-overlay absolute inset-0 z-40 flex items-center justify-center p-3"
-      onClick={onClose}
+      onClick={() => {
+        if (!busy) onClose()
+      }}
     >
       <div
         role="dialog"
@@ -143,7 +145,7 @@ export function OrbShortcutModal({
               {target.label}
             </span>
           </div>
-          <CloseButton size="xs" label="关闭" onClick={onClose} />
+          <CloseButton size="xs" label="关闭" disabled={busy} onClick={onClose} />
         </div>
 
         <div className="p-3 flex flex-col gap-2.5">

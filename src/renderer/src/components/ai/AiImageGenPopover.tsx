@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Image, Settings2, Sparkles, Wand2 } from 'lucide-react'
 import type { AiConfig, AiImageAspectRatio, AiImageStylePreset } from '@shared/types'
 import { isImageCapableModel } from '@shared/aiPresets'
-import { Button, CloseButton, FilterChip, Popover, SegmentedControl } from '../../ui'
+import { Button, CloseButton, FilterChip, formatShortcut, Popover, SegmentedControl } from '../../ui'
 
 export type AiImageGenMode = 'raster' | 'svg'
 
@@ -102,9 +102,12 @@ export const AiImageGenPopover: React.FC<AiImageGenPopoverProps> = ({
   const [prompt, setPrompt] = useState(initialPrompt)
   const [aspectRatio, setAspectRatio] = useState<AiImageAspectRatio>('16:9')
   const [style, setStyle] = useState<AiImageStylePreset>('illustration')
+  const prevOpenRef = useRef(false)
 
   useEffect(() => {
-    if (!open) return
+    const justOpened = open && !prevOpenRef.current
+    prevOpenRef.current = open
+    if (!justOpened) return
     if (initialPrompt.trim()) setPrompt(initialPrompt)
     setMode(resolvedImageTarget ? 'raster' : 'svg')
     window.requestAnimationFrame(() => textareaRef.current?.focus())
@@ -255,7 +258,7 @@ export const AiImageGenPopover: React.FC<AiImageGenPopoverProps> = ({
         )}
 
         <div className="flex items-center justify-between gap-2 pt-0.5">
-          <span className="text-micro text-tertiary">⌘Enter 生成</span>
+          <span className="text-micro text-tertiary">{formatShortcut('Mod+Enter')} 生成</span>
           <div className="flex items-center gap-1.5">
             <Button type="button" size="xs" variant="plain" onClick={onClose}>
               取消

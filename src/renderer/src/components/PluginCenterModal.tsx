@@ -38,7 +38,9 @@ import {
   Checkbox,
   EmptyState,
   FilterChip,
+  hasOpenPortalMenu,
   IconButton,
+  isPageGuideTourOpen,
   Kbd,
   MenuItem,
   MenuSeparator,
@@ -54,6 +56,7 @@ import {
 import { OFFICIAL_PLUGIN_CATALOG, OPTIONAL_WORKBENCH_CATALOG } from '../utils/officialPluginCatalog'
 import { registerMemoryCache } from '../utils/cacheRegistry'
 import { usePluginCustomCategories } from '../hooks/usePluginCustomCategories'
+import { isConfirmDialogOpen, isHotkeyRecordingActive } from '../hooks/useHotkeys'
 import { useRunningWebTools } from '../hooks/useRunningWebTools'
 import { PluginBatchActionBar } from './PluginBatchActionBar'
 import { PluginCategoryManagerDialog } from './PluginCategoryManagerDialog'
@@ -562,11 +565,15 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   useEffect(() => {
     if (!batchMode) return
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
       if (event.key !== 'Escape') return
       if (
         editingWebEntry ||
         categoryManagerOpen ||
-        document.querySelector('[role="alertdialog"], [data-portal-menu="true"]')
+        isConfirmDialogOpen() ||
+        hasOpenPortalMenu() ||
+        isPageGuideTourOpen() ||
+        isHotkeyRecordingActive()
       ) {
         return
       }

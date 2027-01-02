@@ -8,7 +8,7 @@ import {
   resolveNoteFgColor,
   resolveUiColorPreview
 } from '@shared/noteColors'
-import { IconButton } from '../../ui'
+import { Button, IconButton } from '../../ui'
 
 interface TextColorPopoverProps {
   size?: 'xs' | 'sm'
@@ -83,7 +83,9 @@ export const TextColorPopover: React.FC<TextColorPopoverProps> = React.memo(({
       setOpen(false)
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape') {
+        event.preventDefault()
         event.stopPropagation()
         setOpen(false)
       }
@@ -154,17 +156,18 @@ export const TextColorPopover: React.FC<TextColorPopoverProps> = React.memo(({
               <div className="flex items-center justify-between px-0.5">
                 <span className="text-caption font-medium text-secondary">文字颜色</span>
                 {hasAnyColor && (
-                  <button
+                  <Button
                     type="button"
-                    data-composite-row
+                    variant="plain"
+                    size="xs"
                     onClick={() => {
                       if (normFg) onSelectFg(null)
                       if (normBg) onSelectBg(null)
                     }}
-                    className="text-caption text-tertiary hover:text-primary transition-colors px-1 rounded-sm"
+                    className="px-1 text-tertiary hover:text-primary"
                   >
                     全部清除
-                  </button>
+                  </Button>
                 )}
               </div>
               <div className="grid grid-cols-10 gap-1" role="listbox" aria-label="文字颜色选项">
@@ -217,16 +220,18 @@ export const TextColorPopover: React.FC<TextColorPopoverProps> = React.memo(({
                   }`}
                 >
                   <Pipette className="h-3 w-3" strokeWidth={1.75} />
-                  <input
-                    ref={fgInputRef}
-                    type="color"
-                    aria-label="选择自定义文字颜色"
-                    value={customFgHex}
-                    onChange={(e) => onSelectFg(e.target.value)}
-                    className="sr-only"
-                  />
                 </button>
               </div>
+              <input
+                ref={fgInputRef}
+                type="color"
+                tabIndex={-1}
+                aria-label="选择自定义文字颜色"
+                value={customFgHex}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => onSelectFg(e.target.value)}
+                className="sr-only"
+              />
             </div>
 
             {/* Row 2: Text Background or Table Cell Background */}
@@ -288,16 +293,18 @@ export const TextColorPopover: React.FC<TextColorPopoverProps> = React.memo(({
                   }`}
                 >
                   <Pipette className="h-3 w-3" strokeWidth={1.75} />
-                  <input
-                    ref={bgInputRef}
-                    type="color"
-                    aria-label={bgMode === 'cell' ? '选择自定义单元格底色' : '选择自定义背景颜色'}
-                    value={customBgHex}
-                    onChange={(e) => onSelectBg(e.target.value)}
-                    className="sr-only"
-                  />
                 </button>
               </div>
+              <input
+                ref={bgInputRef}
+                type="color"
+                tabIndex={-1}
+                aria-label={bgMode === 'cell' ? '选择自定义单元格底色' : '选择自定义背景颜色'}
+                value={customBgHex}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => onSelectBg(e.target.value)}
+                className="sr-only"
+              />
             </div>
           </div>,
           document.body

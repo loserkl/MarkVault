@@ -123,6 +123,7 @@ export class StickyNotesService {
     }, ms)
   }
   private size(note: StickyNote, win: BrowserWindow) {
+    if (win.isDestroyed()) return
     const area = this.opts.area(note.bounds)
     const compact = note.collapsed
     note.bounds = clampSticky(note.bounds, area)
@@ -140,7 +141,11 @@ export class StickyNotesService {
     }
   }
   reposition() {
-    for (const [id, w] of this.windows) {
+    for (const [id, w] of Array.from(this.windows.entries())) {
+      if (w.isDestroyed()) {
+        this.windows.delete(id)
+        continue
+      }
       const note = this.data.notes.find((n) => n.id === id)
       if (note) this.size(note, w)
     }
@@ -148,9 +153,12 @@ export class StickyNotesService {
   private open(note: StickyNote) {
     const old = this.windows.get(note.id)
     if (old) {
-      old.show()
-      old.focus()
-      return
+      if (!old.isDestroyed()) {
+        old.show()
+        old.focus()
+        return
+      }
+      this.windows.delete(note.id)
     }
     if (this.count >= MAX_OPEN_STICKY_WINDOWS) throw new Error('最多同时打开 8 张便签，请先归档一张')
     note.archived = note.deleted = false
@@ -213,10 +221,18 @@ export class StickyNotesService {
       this.textBytes += delta
     } else if (a.type === 'restore') this.data.restore = a.enabled === true
     else if (a.type === 'show' || a.type === 'hide' || a.type === 'arrange') {
+      for (const [id, w] of Array.from(this.windows.entries())) {
+        if (w.isDestroyed()) this.windows.delete(id)
+      }
       const bounds = arrangeSticky(this.opts.area(), this.count)
       let i = 0
-      for (const [id, w] of this.windows) {
-        const n = this.data.notes.find((n) => n.id === id)!
+      for (const [id, w] of Array.from(this.windows.entries())) {
+        if (w.isDestroyed()) {
+          this.windows.delete(id)
+          continue
+        }
+        const n = this.data.notes.find((n) => n.id === id)
+        if (!n) continue
         if (a.type === 'hide') w.hide()
         else {
           if (a.type === 'arrange') {
@@ -224,18 +240,27 @@ export class StickyNotesService {
             n.collapsed = false
             this.size(n, w)
           }
-          w.show()
-          w.webContents.send('sticky:changed', this.state(id))
+          if (!w.isDestroyed()) {
+            w.show()
+            if (!w.webContents?.isDestroyed?.()) {
+              w.webContents.send('sticky:changed', this.state(id))
+            }
+          }
         }
       }
     } else if (note) {
-      const win = this.windows.get(note.id)
+      const rawWin = this.windows.get(note.id)
+      let win = rawWin
+      if (win && win.isDestroyed()) {
+        this.windows.delete(note.id)
+        win = undefined
+      }
       if (a.type === 'open') this.open(note)
       if (a.type === 'archive' || a.type === 'delete' || a.type === 'recover') {
         note.archived = true
         note.deleted = a.type === 'delete'
         this.windows.delete(note.id)
-        if (win) {
+        if (win && !win.isDestroyed()) {
           // One immediate can still overtake a renderer's IPC reply on macOS.
           win.hide()
           this.retiring.set(win, setTimeout(() => {
@@ -255,19 +280,21 @@ export class StickyNotesService {
         if (p.fontSize && [13, 15, 18].includes(p.fontSize)) note.fontSize = p.fontSize
         if (p.opacity && [1, 0.88, 0.75].includes(p.opacity)) {
           note.opacity = p.opacity
-          win?.setOpacity(p.opacity)
+          if (win && !win.isDestroyed()) win.setOpacity(p.opacity)
         }
         if (typeof p.pinned === 'boolean') {
           note.pinned = p.pinned
-          win?.setAlwaysOnTop(p.pinned)
+          if (win && !win.isDestroyed()) win.setAlwaysOnTop(p.pinned)
         }
         if (typeof p.checklist === 'boolean') note.checklist = p.checklist
         if (typeof p.collapsed === 'boolean') {
           note.collapsed = p.collapsed
-          if (win) this.size(note, win)
+          if (win && !win.isDestroyed()) this.size(note, win)
         }
         note.updatedAt = Date.now()
-        if (p.text === undefined) win?.webContents.send('sticky:changed', this.state(note.id))
+        if (p.text === undefined && win && !win.isDestroyed() && !win.webContents?.isDestroyed?.()) {
+          win.webContents.send('sticky:changed', this.state(note.id))
+        }
       }
     } else throw new Error('便签已不存在')
     this.save(a.type === 'update' ? 300 : 0)

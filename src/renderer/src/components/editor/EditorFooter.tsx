@@ -184,7 +184,12 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
         }
       }
       const onKey = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') setStatsOpen(false)
+        if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          setStatsOpen(false)
+        }
       }
       window.addEventListener('mousedown', onDown)
       window.addEventListener('keydown', onKey)

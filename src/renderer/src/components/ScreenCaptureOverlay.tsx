@@ -1196,6 +1196,7 @@ export default function ScreenCaptureOverlay() {
     let shiftTapPending = false
     const onKeyDown = (e: KeyboardEvent) => {
       if (!sessionRef.current) return
+      if (e.isComposing || e.keyCode === 229) return
       if (e.key === 'Shift') {
         if (!selection && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
           shiftTapPending = true

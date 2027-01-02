@@ -37,13 +37,16 @@ import {
   Checkbox,
   EmptyState,
   FilterChip,
+  hasOpenPortalMenu,
   Icon,
   IconButton,
+  isPageGuideTourOpen,
   MenuItem,
   MenuSeparator,
   PortalMenu,
   TextField
 } from '../../ui'
+import { isConfirmDialogOpen, isHotkeyRecordingActive } from '../../hooks/useHotkeys'
 import { usePref } from '../../utils/prefs'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
 import { ReminderRow } from './ReminderRow'
@@ -449,6 +452,17 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
   useEffect(() => {
     if (!selectionMode) return
     const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        isConfirmDialogOpen() ||
+        hasOpenPortalMenu() ||
+        isPageGuideTourOpen() ||
+        isHotkeyRecordingActive()
+      ) {
+        return
+      }
       const target = event.target as HTMLElement | null
       const inInput = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable))
       if (event.key === 'Escape') {

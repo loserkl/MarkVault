@@ -313,6 +313,12 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
 
   const streamRef = useRef<RunningAiStreamHandle | null>(null)
   const testStreamRef = useRef<RunningAiStreamHandle | null>(null)
+  const installingRef = useRef(false)
+  const stopTestStream = useCallback(() => {
+    testStreamRef.current?.abort()
+    testStreamRef.current = null
+    setTestRunning(false)
+  }, [])
   const chatScrollRef = useRef<HTMLDivElement | null>(null)
   const chatContentRef = useRef<HTMLDivElement | null>(null)
   const {
@@ -468,6 +474,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     setBuilderThreads(latestThreads)
     const thread = latestThreads.find((t) => t.id === initialThreadId)
     if (thread) {
+      stopTestStream()
       threadDirtyRef.current = false
       onClearEditing?.()
       setActiveThreadId(thread.id)
@@ -481,15 +488,18 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       writeLastBuilderThreadId(thread.id)
     }
     onConsumeInitialThreadId?.()
-  }, [initialThreadId, onClearEditing, onConsumeInitialThreadId])
+  }, [initialThreadId, onClearEditing, onConsumeInitialThreadId, stopTestStream])
 
   useEffect(() => {
+    stopTestStream()
     setCheckReport(null)
     setChecking(false)
     setRuntimeErrors([])
     if (!draft) {
       setPreviewExpanded(false)
-      return
+      return () => {
+        stopTestStream()
+      }
     }
     setTestInput(draft.manifest.sampleInput ?? '')
     const initFields: Record<string, string | boolean> = {}
@@ -502,10 +512,11 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     setTestError('')
     setIframeRefreshKey((k) => k + 1)
     return () => {
+      stopTestStream()
       checkRef.current?.abort()
       checkRef.current = null
     }
-  }, [draft])
+  }, [draft, stopTestStream])
 
   const hasStreamingReasoning = Boolean(streamingReasoning)
   useEffect(() => {
@@ -531,9 +542,9 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   useEffect(() => {
     return () => {
       streamRef.current?.abort()
-      testStreamRef.current?.abort()
+      stopTestStream()
     }
-  }, [])
+  }, [stopTestStream])
 
   const stopBuilderStream = useCallback(() => {
     streamRef.current?.abort()
@@ -1005,7 +1016,8 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
 
   const handleInstallDraft = useCallback(
     async (openAfter: boolean) => {
-      if (!draft || installing) return
+      if (!draft || installingRef.current) return
+      installingRef.current = true
       setInstalling(true)
       try {
         let ok = false
@@ -1036,10 +1048,11 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       } catch (err) {
         onToast?.(err instanceof Error ? err.message : '安装插件失败', 'error')
       } finally {
+        installingRef.current = false
         setInstalling(false)
       }
     },
-    [draft, installing, onInstallAiHtmlApp, onInstallManifest, onOpenPlugin, onToast, refreshSnapshots]
+    [draft, onInstallAiHtmlApp, onInstallManifest, onOpenPlugin, onToast, refreshSnapshots]
   )
 
   const handleRestoreSnapshot = useCallback(
@@ -1069,7 +1082,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
 
   const handleResetBuilder = () => {
     stopBuilderStream()
-    testStreamRef.current?.abort()
+    stopTestStream()
     threadDirtyRef.current = false
     writeLastBuilderThreadId(null)
     setTurns([])
@@ -1123,6 +1136,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       if (streaming || threadId === activeThreadId) return
       const thread = builderThreads.find((t) => t.id === threadId)
       if (!thread) return
+      stopTestStream()
       threadDirtyRef.current = false
       writeLastBuilderThreadId(thread.id)
       onClearEditing?.()
@@ -1135,7 +1149,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       setPendingImages([])
       setPreviewTab('try')
     },
-    [activeThreadId, builderThreads, onClearEditing, streaming]
+    [activeThreadId, builderThreads, onClearEditing, stopTestStream, streaming]
   )
 
   const handleTogglePinBuilderThread = useCallback((threadId: string) => {
@@ -1169,6 +1183,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         return next
       })
       if (threadId === activeThreadId) {
+        stopTestStream()
         writeLastBuilderThreadId(null)
         setTurns([])
         setDraft(null)
@@ -1178,7 +1193,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         setActiveThreadId(`bt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`)
       }
     },
-    [activeThreadId, streaming]
+    [activeThreadId, stopTestStream, streaming]
   )
 
   const handleCopyBuilderThread = useCallback(
@@ -1220,6 +1235,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         saveBuilderThreads(next)
         return next
       })
+      stopTestStream()
       writeLastBuilderThreadId(copyId)
       onClearEditing?.()
       setActiveThreadId(copyId)
@@ -1229,7 +1245,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       setBuilderError('')
       setInstalledId(null)
     },
-    [builderThreads, onClearEditing, streaming]
+    [builderThreads, onClearEditing, stopTestStream, streaming]
   )
 
   const handleClearAllBuilderThreads = useCallback(async () => {

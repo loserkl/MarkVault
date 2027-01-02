@@ -649,7 +649,11 @@ export function useCodeMirror(params: {
             if (!menu) return false
             const list = groupSlashCommands(slashCmdsRef.current, menu.query, getPref('recentSlash')).flatMap((group) => group.commands)
             if (list.length === 0) {
-              if (event.key === 'Escape') setSlashMenu(null)
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                setSlashMenu(null)
+                return true
+              }
               return false
             }
             if (event.key === 'ArrowDown') {

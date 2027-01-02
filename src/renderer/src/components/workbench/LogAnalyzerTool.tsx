@@ -23,11 +23,14 @@ import {
   Button,
   Checkbox,
   FilterChip,
+  hasOpenPortalMenu,
   IconButton,
+  isPageGuideTourOpen,
   SearchField,
   SegmentedControl,
   Select
 } from '../../ui'
+import { isConfirmDialogOpen, isHotkeyRecordingActive } from '../../hooks/useHotkeys'
 import {
   aggregateLogErrors,
   filterLogAdvanced,
@@ -376,6 +379,17 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
   useEffect(() => {
     if (!selectedRow) return
     const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.keyCode === 229 ||
+        isConfirmDialogOpen() ||
+        hasOpenPortalMenu() ||
+        isPageGuideTourOpen() ||
+        isHotkeyRecordingActive()
+      ) {
+        return
+      }
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()

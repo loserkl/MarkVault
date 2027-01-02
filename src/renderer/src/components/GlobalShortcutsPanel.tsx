@@ -88,10 +88,24 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [showAllPlugins, setShowAllPlugins] = useState(false)
 
-  // Pause OS-level global shortcuts while recording so pressing an already-bound combo is captured cleanly
+  const toggleRecording = (id: GlobalShortcutId) => {
+    setDiagActive(false)
+    setRecordingId((prev) => (prev === id ? null : id))
+  }
+
+  // Shared pause owner so switching between Key Diagnostic and shortcut recording never races
+  const capturePaused = Boolean(recordingId) || diagActive
+  useEffect(() => {
+    if (!capturePaused) return
+    void window.api.setGlobalShortcutsPaused(true).catch(() => undefined)
+    return () => {
+      void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
+    }
+  }, [capturePaused])
+
+  // Capture shortcut while recording so pressing an already-bound combo is captured cleanly
   useEffect(() => {
     if (!recordingId) return
-    void window.api.setGlobalShortcutsPaused(true).catch(() => undefined)
     const isMac = state.platform === 'darwin'
     const commitAccel = (accel: string) => {
       const targetId = recordingId
@@ -172,14 +186,12 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
       window.removeEventListener('mousedown', onMouseCapture, true)
       window.removeEventListener('auxclick', onMouseCapture, true)
       window.removeEventListener('blur', onBlur)
-      void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
     }
   }, [recordingId, state.platform, onStateChange, onToast])
 
   // Live key diagnostic mode: shows exact modifiers & physical code received by Electron
   useEffect(() => {
     if (!diagActive) return
-    void window.api.setGlobalShortcutsPaused(true).catch(() => undefined)
     const isMacEnv = state.platform === 'darwin'
     const onKeyDown = (event: KeyboardEvent) => {
       event.preventDefault()
@@ -218,7 +230,6 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
       window.removeEventListener('mousedown', onMouseDiag, true)
       window.removeEventListener('auxclick', onMouseDiag, true)
       window.removeEventListener('blur', onBlur)
-      void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
     }
   }, [diagActive, state.platform])
 
@@ -666,7 +677,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
                       disabled={busyId === item.id}
                       onChange={(checked) => {
                         if (checked && !hasBinding) {
-                          setRecordingId(item.id)
+                          toggleRecording(item.id)
                           return
                         }
                         void handleToggleEnabled(item.id, checked)
@@ -684,7 +695,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
                     disabled={busyId === item.id}
                     icon={<Keyboard size={12} strokeWidth={1.75} />}
                     className="flex-1 min-w-0 justify-center truncate"
-                    onClick={() => setRecordingId(isRecording ? null : item.id)}
+                    onClick={() => toggleRecording(item.id)}
                   >
                     {isRecording
                       ? '按下组合键（Esc 取消）'
@@ -779,7 +790,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
                       size="xs"
                       disabled={busyId === item.id}
                       icon={!hasBinding && !isRecording ? <Keyboard size={12} strokeWidth={1.75} /> : undefined}
-                      onClick={() => setRecordingId(isRecording ? null : item.id)}
+                      onClick={() => toggleRecording(item.id)}
                     >
                       {isRecording
                         ? hasBinding
@@ -804,7 +815,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
                       disabled={busyId === item.id}
                       onChange={(checked) => {
                         if (checked && !hasBinding) {
-                          setRecordingId(item.id)
+                          toggleRecording(item.id)
                           return
                         }
                         void handleToggleEnabled(item.id, checked)

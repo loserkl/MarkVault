@@ -50,7 +50,10 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
   const [tasksLoaded, setTasksLoaded] = useState(false)
   const [includeDoneTasks, setIncludeDoneTasks] = useState(false)
   const [taskFilter, setTaskFilter] = useState('')
-  const [loading, setLoading] = useState(() => open)
+  const [heatmapLoading, setHeatmapLoading] = useState(() => open)
+  const [tasksLoading, setTasksLoading] = useState(false)
+  const [pendingTaskKeys, setPendingTaskKeys] = useState<Set<string>>(() => new Set())
+  const loading = tab === 'heatmap' ? heatmapLoading : tasksLoading
   const showHeatmapLoading = useDelayedLoading(open && tab === 'heatmap' && loading && !insights)
   const showTasksLoading = useDelayedLoading(
     open && tab === 'tasks' && (!tasksLoaded || loading) && tasks.length === 0
@@ -58,19 +61,33 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
 
   const insightsRef = useRef<VaultInsights | null>(insights)
   insightsRef.current = insights
+  const heatmapReqSeqRef = useRef(0)
+  const tasksReqSeqRef = useRef(0)
+  const pendingTaskKeysRef = useRef<Set<string>>(new Set())
+
+  const setTaskPending = useCallback((taskKey: string, pending: boolean) => {
+    if (pending) pendingTaskKeysRef.current.add(taskKey)
+    else pendingTaskKeysRef.current.delete(taskKey)
+    setPendingTaskKeys(new Set(pendingTaskKeysRef.current))
+  }, [])
 
   useLayoutEffect(() => {
     if (open) {
       setTab(initialTab)
       setTasksLoaded(false)
-      if (!insightsRef.current) setLoading(true)
+      if (!insightsRef.current) setHeatmapLoading(true)
+    } else {
+      heatmapReqSeqRef.current += 1
+      tasksReqSeqRef.current += 1
     }
   }, [open, initialTab])
 
   const loadHeatmap = useCallback(async () => {
-    setLoading(true)
+    const seq = ++heatmapReqSeqRef.current
+    setHeatmapLoading(true)
     try {
       const ins = await window.api.getVaultInsights(112)
+      if (heatmapReqSeqRef.current !== seq) return
       setInsights(ins)
       if (ins && ins.heatmap.length > 0) {
         setSelectedDay((prev) => {
@@ -82,33 +99,57 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
           return latestActive || ins.heatmap[ins.heatmap.length - 1]
         })
       }
+    } catch (err) {
+      if (heatmapReqSeqRef.current === seq) {
+        onToast(`加载知识库统计失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      }
     } finally {
-      setLoading(false)
+      if (heatmapReqSeqRef.current === seq) {
+        setHeatmapLoading(false)
+      }
     }
-  }, [])
+  }, [onToast])
 
   const loadTasks = useCallback(async () => {
-    setLoading(true)
+    const seq = ++tasksReqSeqRef.current
+    setTasksLoading(true)
     try {
       const taskList = await window.api.listNoteTasks({ includeDone: includeDoneTasks, limit: 300 })
+      if (tasksReqSeqRef.current !== seq) return
       setTasks(taskList)
       setTasksLoaded(true)
+    } catch (err) {
+      if (tasksReqSeqRef.current === seq) {
+        setTasksLoaded(true)
+        onToast(`加载笔记待办失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      }
     } finally {
-      setLoading(false)
+      if (tasksReqSeqRef.current === seq) {
+        setTasksLoading(false)
+      }
     }
-  }, [includeDoneTasks])
+  }, [includeDoneTasks, onToast])
 
   useEffect(() => {
     if (!open) return
     void loadHeatmap()
+    return () => {
+      heatmapReqSeqRef.current += 1
+    }
   }, [open, loadHeatmap])
 
   useEffect(() => {
     if (!open || tab !== 'tasks') return
     void loadTasks()
+    return () => {
+      tasksReqSeqRef.current += 1
+    }
   }, [open, tab, loadTasks])
 
   const handleToggleTask = async (task: NoteTaskItem) => {
+    const taskKey = `${task.noteId}-${task.lineIndex}`
+    if (pendingTaskKeysRef.current.has(taskKey)) return
+    setTaskPending(taskKey, true)
     try {
       const updated = await window.api.toggleNoteTaskLine(task.noteId, task.lineIndex)
       if (!updated) {
@@ -119,10 +160,15 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
       await Promise.all([loadHeatmap(), loadTasks()])
     } catch (err) {
       onToast(`切换待办失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    } finally {
+      setTaskPending(taskKey, false)
     }
   }
 
   const handleTurnTaskIntoReminder = async (task: NoteTaskItem) => {
+    const taskKey = `${task.noteId}-${task.lineIndex}`
+    if (pendingTaskKeysRef.current.has(taskKey)) return
+    setTaskPending(taskKey, true)
     try {
       const remindAt = Date.now() + 30 * 60_000
       await window.api.createReminder({
@@ -137,6 +183,8 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
       onToast('已设为 30 分钟后的桌面提醒并关联原笔记', 'success')
     } catch (err) {
       onToast(`创建提醒失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    } finally {
+      setTaskPending(taskKey, false)
     }
   }
 
@@ -199,7 +247,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
         <div key={tab} className="mv-fade-in space-y-5">
         {tab === 'heatmap' ? (
           !insights ? (
-            loading ? (
+            heatmapLoading ? (
               showHeatmapLoading ? (
                 <div className="py-12 text-center text-footnote text-tertiary">
                   正在统计知识库数据…
@@ -374,7 +422,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
               </Button>
             </div>
 
-            {(!tasksLoaded || loading) && tasks.length === 0 ? (
+            {(!tasksLoaded || tasksLoading) && tasks.length === 0 ? (
               showTasksLoading ? (
                 <div className="py-12 text-center text-footnote text-tertiary">正在汇总笔记待办…</div>
               ) : null
@@ -410,13 +458,16 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
                     </button>
 
                     <div className="divide-y divide-separator/60">
-                      {group.items.map((task) => (
+                      {group.items.map((task) => {
+                        const taskKey = `${task.noteId}-${task.lineIndex}`
+                        const isPending = pendingTaskKeys.has(taskKey)
+                        return (
                         <div
-                          key={`${task.noteId}-${task.lineIndex}`}
+                          key={taskKey}
                           className="group px-3.5 py-2 flex items-center justify-between gap-2.5 hover:bg-subtle/40 transition-colors"
                         >
                           <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                            <Checkbox aria-label={task.checked ? '标为未完成' : '标为已完成'} checked={task.checked} onChange={() => void handleToggleTask(task)} className="mt-0.5" />
+                            <Checkbox aria-label={task.checked ? '标为未完成' : '标为已完成'} checked={task.checked} disabled={isPending} onChange={() => void handleToggleTask(task)} className="mt-0.5" />
                             <span
                               className={`text-footnote leading-snug break-words ${
                                 task.checked ? 'line-through text-tertiary' : 'text-primary'
@@ -429,6 +480,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
                           {!task.checked && (
                             <Button variant="secondary" size="xs"
                               type="button"
+                              disabled={isPending}
                               title="转为 30 分钟后的桌面提醒"
                               onClick={() => void handleTurnTaskIntoReminder(task)}
                               className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 shrink-0"
@@ -438,7 +490,8 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
                             </Button>
                           )}
                         </div>
-                      ))}
+                        )
+                      })}
                     </div>
                   </div>
                 ))}

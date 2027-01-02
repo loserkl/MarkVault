@@ -38,6 +38,7 @@ export function OrbRenameModal({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return
       if (
         event.code === 'Escape' &&
         !event.metaKey &&
@@ -104,7 +105,7 @@ export function OrbRenameModal({
               修改插件名称
             </span>
           </div>
-          <CloseButton size="xs" label="关闭" onClick={onClose} />
+          <CloseButton size="xs" label="关闭" disabled={busy} onClick={onClose} />
         </div>
 
         <form

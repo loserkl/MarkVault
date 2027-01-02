@@ -1103,6 +1103,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                     value={budgetDraft}
                     onChange={(e) => setBudgetDraft(e.target.value)}
                     onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return
                       if (e.key === 'Enter') void handleSaveBudget()
                     }}
                   />

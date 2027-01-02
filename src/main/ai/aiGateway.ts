@@ -97,20 +97,20 @@ class ProfileConcurrencyLimiter {
       this.queues.set(key, queue)
     })
 
-    this.active.set(key, (this.active.get(key) ?? 0) + 1)
     return () => this.release(key)
   }
 
   private release(key: string): void {
-    const next = Math.max(0, (this.active.get(key) ?? 1) - 1)
-    if (next === 0) this.active.delete(key)
-    else this.active.set(key, next)
     const q = this.queues.get(key)
     if (q && q.length > 0) {
       const grant = q.shift()!
       if (q.length === 0) this.queues.delete(key)
       grant()
+      return
     }
+    const next = Math.max(0, (this.active.get(key) ?? 1) - 1)
+    if (next === 0) this.active.delete(key)
+    else this.active.set(key, next)
   }
 }
 
