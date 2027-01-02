@@ -1694,7 +1694,10 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                                   </div>
                                 </div>
 
-                                <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 px-1 py-0.5 rounded-md bg-elevated/95 border border-separator shadow-xs opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity">
+                                <div
+                                  data-custom-bg-solid="true"
+                                  className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 px-1 py-0.5 rounded-md bg-elevated border border-separator shadow-xs opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity"
+                                >
                                   <IconButton
                                     size="xs"
                                     label={trashLabel}
@@ -1933,7 +1936,10 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
 
                               {/* Hover quick actions */}
                               {!isOther && (
-                                <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 px-1 py-0.5 rounded-md bg-elevated/95 border border-separator shadow-xs opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity">
+                                <div
+                                  data-custom-bg-solid="true"
+                                  className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 px-1 py-0.5 rounded-md bg-elevated border border-separator shadow-xs opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity"
+                                >
                                   {node.kind === 'dir' && (
                                     <IconButton
                                       size="xs"

@@ -1214,7 +1214,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
           <div className="py-12 text-center text-caption text-tertiary">当前筛选条件没有匹配记录</div>
         ) : viewMode === 'table' ? (
           <table className="w-full border-collapse text-caption font-mono">
-            <thead className="sticky top-0 bg-list border-b border-separator z-10">
+            <thead data-custom-bg-solid="true" className="sticky top-0 bg-list border-b border-separator z-10">
               <tr>
                 <th className="px-2.5 py-1.5 text-left text-secondary font-semibold w-16 whitespace-nowrap">状态</th>
                 <th className="px-2.5 py-1.5 text-left text-secondary font-semibold w-32 whitespace-nowrap">主键</th>

@@ -582,6 +582,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
         {/* Floating Zoom/Pan HUD */}
         {previewUrl && (
           <div
+            data-custom-bg-solid="true"
             className="absolute bottom-3 right-3 z-10 flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-separator bg-elevated shadow-popover"
             onPointerDown={(e) => e.stopPropagation()}
           >
@@ -607,6 +608,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
         {error && (
           <div
             role="alert"
+            data-custom-bg-solid="true"
             className="absolute bottom-14 left-3 right-3 z-10 px-3 py-2 rounded-lg border border-danger/30 bg-elevated shadow-popover text-caption text-danger max-h-24 overflow-y-auto mv-thin-scroll mv-pop-in"
             onPointerDown={(e) => e.stopPropagation()}
           >

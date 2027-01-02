@@ -1581,9 +1581,11 @@ export function isolateSelectionForBlockFormat(tr: Transaction, state: EditorSta
 }
 
 export type ScopedBlockFormatAction =
+  | 'paragraph'
   | 'h1'
   | 'h2'
   | 'h3'
+  | 'h4'
   | 'blockquote'
   | 'bulletList'
   | 'orderedList'
@@ -1608,6 +1610,9 @@ export function applyScopedBlockFormat(
       isolateSelectionForBlockFormat(tr, state)
       let ok = false
       switch (action) {
+        case 'paragraph':
+          ok = commands.setParagraph()
+          break
         case 'h1':
           ok = commands.toggleHeading({ level: 1 })
           break
@@ -1616,6 +1621,9 @@ export function applyScopedBlockFormat(
           break
         case 'h3':
           ok = commands.toggleHeading({ level: 3 })
+          break
+        case 'h4':
+          ok = commands.toggleHeading({ level: 4 })
           break
         case 'blockquote':
           ok = commands.toggleBlockquote()

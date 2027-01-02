@@ -256,10 +256,11 @@ export const ReminderRow = React.memo(function ReminderRow({
       {!selectionMode && (
         <div
           data-no-drag="true"
+          data-custom-bg-solid="true"
           className={`absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-md p-0.5 pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto transition-[background-color,box-shadow,opacity] duration-[var(--mv-dur-fast)] ${
             showMoveUp
-              ? 'bg-transparent ring-1 ring-transparent group-hover:bg-window/95 group-hover:ring-separator/80 group-hover:shadow-xs group-focus-within:bg-window/95 group-focus-within:ring-separator/80 group-focus-within:shadow-xs'
-              : 'bg-window/95 ring-1 ring-separator/80 shadow-xs opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+              ? 'bg-transparent ring-1 ring-transparent group-hover:bg-window group-hover:ring-separator/80 group-hover:shadow-xs group-focus-within:bg-window group-focus-within:ring-separator/80 group-focus-within:shadow-xs'
+              : 'bg-window ring-1 ring-separator/80 shadow-xs opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
           }`}
         >
           <div

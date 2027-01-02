@@ -245,7 +245,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
               return (
                 <div
                   key={row.tier}
-                  className="px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
+                  className="min-h-[48px] px-4 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
                 >
                   <div className="min-w-0">
                     <div className="text-body font-medium text-primary">{row.label}</div>
@@ -254,7 +254,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
                   <DropdownSelect
                     size="sm"
                     ariaLabel={`${row.label}模型`}
-                    className="w-56 shrink-0"
+                    className="w-64 shrink-0"
                     value={safeVal}
                     options={row.tier === 'main' ? modelChoices.slice(1) : modelChoices}
                     onChange={(val) => void handleTierChange(row.tier, val)}
@@ -277,7 +277,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
             <span className="text-caption text-tertiary">默认关闭，按需开启</span>
           </div>
           <div className="divide-y divide-hairline">
-            <label className="px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
+            <label className="min-h-[48px] px-4 py-3 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
               <div className="min-w-0">
                 <div className="text-body font-medium text-primary">正文幽灵补全</div>
                 <div className="text-caption text-tertiary">
@@ -312,7 +312,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
               </div>
             )}
 
-            <label className="px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
+            <label className="min-h-[48px] px-4 py-3 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
               <div className="min-w-0">
                 <div className="text-body font-medium text-primary">自动标题与标签建议</div>
                 <div className="text-caption text-tertiary">
@@ -326,7 +326,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
               />
             </label>
 
-            <div className="px-4 py-2.5 space-y-2.5">
+            <div className="min-h-[48px] px-4 py-3 space-y-2.5">
               <label className="flex items-center justify-between gap-3 cursor-pointer select-none">
                 <div className="min-w-0">
                   <div className="text-body font-medium text-primary">语义知识库索引</div>
@@ -443,7 +443,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
               )}
             </div>
 
-            <label className="px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
+            <label className="min-h-[48px] px-4 py-3 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
               <div className="min-w-0">
                 <div className="text-body font-medium text-primary">助手工作台操作</div>
                 <div className="text-caption text-tertiary">
@@ -471,7 +471,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
           </div>
 
           <div className="divide-y divide-hairline">
-            <label className="px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
+            <label className="min-h-[48px] px-4 py-3 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
               <div className="min-w-0">
                 <div className="text-body font-medium text-primary">仅使用本地模型</div>
                 <div className="text-caption text-tertiary">
@@ -485,7 +485,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
               />
             </label>
 
-            <label className="px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
+            <label className="min-h-[48px] px-4 py-3 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
               <div className="min-w-0">
                 <div className="text-body font-medium text-primary">离线模式允许本机模型</div>
                 <div className="text-caption text-tertiary">
@@ -499,7 +499,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
               />
             </label>
 
-            <label className="px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
+            <label className="min-h-[48px] px-4 py-3 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
               <div className="min-w-0">
                 <div className="text-body font-medium text-primary">发送至远端前自动脱敏</div>
                 <div className="text-caption text-tertiary">
@@ -514,7 +514,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
             </label>
 
             {onOpenAiHub && (
-              <div className="px-4 py-2.5 flex items-center justify-between gap-3">
+              <div className="min-h-[48px] px-4 py-3 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
                   <Activity className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
                   <div className="min-w-0">

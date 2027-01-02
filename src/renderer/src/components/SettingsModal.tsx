@@ -1647,28 +1647,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const toolGroups = [
     {
       title: '工具与统计',
+      gridClass: 'mv-settings-cards-3',
       actions: [
-        { label: '可视化管理', run: toolActions.openManagement },
+        { label: '可视化管理', desc: '管理工作台与快捷入口', run: toolActions.openManagement },
         ...(toolActions.capture ? [
-          { label: '区域截图', run: toolActions.capture },
-          { label: '截图与贴图管理', run: toolActions.openCaptures }
+          { label: '区域截图', desc: '框选截图并快速标注', run: toolActions.capture },
+          { label: '截图与贴图管理', desc: '查看历史截图与贴屏', run: toolActions.openCaptures }
         ] : []),
-        { label: '上次使用的插件', run: toolActions.openRecentPlugin },
-        { label: '桌面小工具', run: toolActions.toggleWidget },
-        { label: '跨笔记待办', run: toolActions.openTasks },
-        { label: '写作统计', run: toolActions.openInsights }
+        { label: '上次使用的插件', desc: '继续使用最近打开的工具', run: toolActions.openRecentPlugin },
+        { label: '桌面小工具', desc: '打开或收起悬浮小工具', run: toolActions.toggleWidget },
+        { label: '跨笔记待办', desc: '汇总所有笔记中的任务', run: toolActions.openTasks },
+        { label: '写作统计', desc: '查看字数趋势与热力图', run: toolActions.openInsights }
       ]
     },
     {
       title: '模板与导入',
+      gridClass: 'mv-settings-cards-4',
       actions: [
-        { label: '笔记模板', run: toolActions.openTemplates },
-        { label: '导入文件', run: toolActions.importFiles },
-        { label: '导入文件夹', run: toolActions.importFolder },
-        { label: '导入 ZIP', run: toolActions.importZip }
+        { label: '笔记模板', desc: '从模板快速创建笔记', run: toolActions.openTemplates },
+        { label: '导入文件', desc: '支持 MD / Word / PDF 等', run: toolActions.importFiles },
+        { label: '导入文件夹', desc: '保留目录结构批量导入', run: toolActions.importFolder },
+        { label: '导入 ZIP', desc: '解压并导入压缩包笔记', run: toolActions.importZip }
       ]
     },
-    { title: '帮助', actions: [{ label: '使用指南与快捷键', run: toolActions.openHelp }] }
+    {
+      title: '帮助',
+      gridClass: 'mv-settings-cards-2',
+      actions: [{ label: '使用指南与快捷键', desc: '浏览完整说明与按键速查', run: toolActions.openHelp }]
+    }
   ]
 
   const isAuthIssue = highlightSyncIssue && syncStatus.errorKind === 'auth'
@@ -1807,21 +1813,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       hideHeader
       clipSurface={false}
       size="xl"
-      widthClass="max-w-[min(1080px,92vw)]"
-      heightClass="h-[min(760px,88vh)]"
+      widthClass="max-w-[min(1180px,94vw)]"
+      heightClass="h-[min(800px,90vh)]"
       onClose={() => void handleRequestClose()}
     >
       <div ref={sheetBodyRef} className="flex-1 min-h-0 flex rounded-xl">
         {/* Left Settings Sidebar (wide container only) */}
         {!isNarrow && (
-          <div className="w-[216px] shrink-0 bg-sidebar border-r border-separator rounded-l-xl flex flex-col min-h-0">
+          <div className="w-[200px] shrink-0 bg-sidebar border-r border-separator rounded-l-xl flex flex-col min-h-0">
             <div className="px-4 pt-4 pb-2.5 flex items-center justify-between shrink-0 select-none">
               <span className="text-callout font-semibold text-primary tracking-tight">设置</span>
             </div>
             <div className="relative z-20 px-3 pb-3 shrink-0">
               {renderSearchField('sidebar')}
             </div>
-            <nav aria-label="设置分类" className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain mv-thin-scroll px-3 pb-3 mb-[8px] space-y-4">
+            <nav aria-label="设置分类" className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain mv-thin-scroll px-3 pb-3 mb-2 space-y-4">
               {navGroups.map((group) => (
                 <div key={group.title} className="space-y-0.5">
                   <div className="px-2.5 pb-1 text-micro font-semibold text-tertiary tracking-wider select-none">
@@ -1875,7 +1881,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className={`flex-1 min-h-0 min-w-0 flex flex-col bg-window ${isNarrow ? 'rounded-xl' : 'rounded-r-xl'}`}>
           <div
             ref={headerBarRef}
-            className={`mv-toolbar relative z-10 min-h-[64px] h-auto shrink-0 px-4 md:px-7 py-3 border-b border-hairline bg-window flex items-center justify-between gap-3 ${isNarrow ? 'rounded-t-xl' : 'rounded-tr-xl'}`}
+            className={`mv-toolbar relative z-10 min-h-[58px] h-auto shrink-0 px-4 md:px-6 py-2.5 border-b border-hairline bg-window flex items-center justify-between gap-3 ${isNarrow ? 'rounded-t-xl' : 'rounded-tr-xl'}`}
           >
             <div className="flex items-center gap-3 min-w-0">
               {isNarrow ? (
@@ -1939,9 +1945,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               if (next) el.dataset.scrolled = 'true'
               else delete el.dataset.scrolled
             }}
-            className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 pt-5 md:px-7"
+            className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 pt-4 md:px-6"
           >
-            <div key={tab} className={`mx-auto w-full max-w-[820px] space-y-6 ${tab === 'sync' || tab === 'ai' ? 'pb-0' : 'pb-6'}`}>
+            <div key={tab} className={`w-full space-y-5 ${tab === 'sync' || tab === 'ai' ? 'pb-0' : 'pb-6'}`}>
               {tabLoadErrors[tab] && (
                 <div
                   role="alert"
@@ -2096,7 +2102,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       label="设备名称"
                       description="用于同步提交记录与冲突副本标记"
                       control={
-                        <div className="flex items-center gap-2 w-44 sm:w-[200px]">
+                        <div className="flex items-center gap-2 w-[220px]">
                           <div className="flex-1">
                             <TextField
                               controlSize="sm"
@@ -2231,7 +2237,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <span>{notifSaveError}</span>
                           </div>
                         )}
-                        <div className="px-4 py-3 flex flex-wrap items-center gap-3">
+                        <div className="bg-chrome/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
                           <Button
                             variant="secondary"
                             size="sm"
@@ -2325,10 +2331,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             </div>
                           }
                         />
-                        <div className="px-4 py-3 space-y-2.5">
-                          <div className="px-3 py-2 rounded-lg bg-accent-soft text-footnote text-accent">
+                        <div className="bg-chrome/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-caption text-accent">
                             仅影响之后新建的提醒，已有提醒不受影响。
-                          </div>
+                          </span>
                           <Button
                             variant="link"
                             size="sm"
@@ -2504,8 +2510,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
 
                         {activeBackground.imageUrl ? (
-                          <div className="space-y-3">
-                            <div className="relative h-32 w-full overflow-hidden rounded-xl border border-separator bg-chrome">
+                          <div className="grid mv-settings-bg-split gap-3 items-stretch">
+                            <div className="relative min-h-[124px] h-full w-full overflow-hidden rounded-xl border border-separator bg-chrome">
                               <img
                                 src={activeBackground.imageUrl}
                                 alt="当前背景图预览"
@@ -2550,8 +2556,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               </div>
                             </div>
 
-                            <div className="divide-y divide-hairline rounded-xl border border-hairline bg-chrome/50">
-                              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+                            <div className="divide-y divide-hairline rounded-xl border border-hairline bg-chrome/50 flex flex-col justify-center">
+                              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
                                 <div className="min-w-0">
                                   <div className="text-footnote font-medium text-primary">背景显示强度</div>
                                   <div className="text-caption text-tertiary">调整背景图的可见程度</div>
@@ -2574,7 +2580,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   </span>
                                 </label>
                               </div>
-                              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
                                 <div className="min-w-0">
                                   <div className="text-footnote font-medium text-primary">背景模糊度</div>
                                   <div className="text-caption text-tertiary">适当增加模糊度可提升文字可读性</div>
@@ -2993,7 +2999,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                       </td>
                                       <td
                                         title={log.message}
-                                        className="py-1.5 px-2 truncate max-w-[240px]"
+                                        className="py-1.5 px-2 truncate max-w-[440px]"
                                       >
                                         {log.message}
                                       </td>
@@ -3012,7 +3018,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   {/* Unified Sticky Bottom Action Bar for Git Connection Form */}
-                  <div className="sticky bottom-0 z-10 -mx-4 md:-mx-7 px-4 md:px-7 py-3 bg-window border-t border-separator flex flex-wrap items-center justify-between gap-2">
+                  <div className="sticky bottom-0 z-10 -mx-4 md:-mx-6 px-4 md:px-6 py-3 bg-window border-t border-separator flex flex-wrap items-center justify-between gap-2">
                     <Button
                       type="button"
                       variant="secondary"
@@ -3207,24 +3213,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </SettingsGroup>
               )}
 
-              {tab === 'tools' && toolGroups.map(({ title, actions }) => (
-                <SettingsGroup key={title} title={title}>
-                  {actions.map(({ label, run }) => (
-                    <button
-                      key={label}
-                      type="button"
-                      data-composite-row
-                      className="mv-keyboard-focus flex min-h-[42px] w-full items-center justify-between gap-3 px-4 py-2 text-left text-body font-medium text-primary hover:bg-subtle/70 active:bg-subtle transition-colors select-none focus-visible:-outline-offset-2"
-                      onClick={() => {
-                        onClose()
-                        run()
-                      }}
-                    >
-                      <span className="text-primary">{label}</span>
-                      <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-tertiary" strokeWidth={1.75} />
-                    </button>
-                  ))}
-                </SettingsGroup>
+              {tab === 'tools' && toolGroups.map(({ title, gridClass, actions }) => (
+                <div key={title} className="space-y-2">
+                  <div data-guide-section={title} className="px-1 flex items-center justify-between gap-2">
+                    <span className="text-caption font-semibold text-secondary tracking-wide">{title}</span>
+                  </div>
+                  <div className={`grid ${gridClass} gap-2.5`}>
+                    {actions.map(({ label, desc, run }) => (
+                      <button
+                        key={label}
+                        type="button"
+                        data-composite-row
+                        className="mv-settings-quick-card mv-keyboard-focus px-3.5 py-3 rounded-xl text-left flex items-center justify-between gap-3"
+                        onClick={() => {
+                          onClose()
+                          run()
+                        }}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-body font-medium text-primary truncate">{label}</div>
+                          <div className="text-caption text-tertiary truncate mt-0.5">{desc}</div>
+                        </div>
+                        <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-tertiary" strokeWidth={1.75} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
               ))}
 
               {/* 2.6 Local Loopback MCP Bridge (External AI Harnesses) */}
@@ -3879,7 +3893,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   {/* Unified Sticky Bottom Action Bar for AI Form */}
                   {(aiSubTab === 'models' || aiSubTab === 'privacy') && (
-                    <div className="sticky bottom-0 z-10 -mx-4 md:-mx-7 px-4 md:px-7 py-3 bg-window border-t border-separator flex flex-wrap items-center justify-between gap-2">
+                    <div className="sticky bottom-0 z-10 -mx-4 md:-mx-6 px-4 md:px-6 py-3 bg-window border-t border-separator flex flex-wrap items-center justify-between gap-2">
                       <Button
                         type="button"
                         variant="secondary"
@@ -4198,7 +4212,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </div>
                     )}
 
-                    <div className="px-4 py-3 space-y-2.5">
+                    <div className="px-4 py-3 space-y-2">
                       <div className="space-y-0.5">
                         <div className="text-body font-medium text-primary">更新链接</div>
                         <div className="text-footnote text-tertiary">
@@ -4207,38 +4221,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             : '输入 HTTP 或 HTTPS 更新链接（markvault-update.json）'}
                         </div>
                       </div>
-                      <TextField
-                        aria-label="作者更新链接"
-                        data-guide-target="update-feed-input"
-                        value={customFeedInput}
-                        onChange={(e) => setCustomFeedInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && customFeedInput.trim() && !savingFeedUrl && !updateBusy) {
-                            void handleSaveCustomFeed(customFeedInput, true)
-                          }
-                        }}
-                        placeholder="更新链接"
-                      />
-                      <div className="flex items-center justify-end gap-2">
-                        {updatePrefs.customFeedUrl && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex-1 min-w-[220px]">
+                          <TextField
+                            aria-label="作者更新链接"
+                            data-guide-target="update-feed-input"
+                            value={customFeedInput}
+                            onChange={(e) => setCustomFeedInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && customFeedInput.trim() && !savingFeedUrl && !updateBusy) {
+                                void handleSaveCustomFeed(customFeedInput, true)
+                              }
+                            }}
+                            placeholder="更新链接"
+                          />
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {updatePrefs.customFeedUrl && (
+                            <Button
+                              variant="plain"
+                              size="sm"
+                              disabled={savingFeedUrl || updateBusy}
+                              onClick={() => void handleSaveCustomFeed('', false)}
+                            >
+                              清除并关闭
+                            </Button>
+                          )}
                           <Button
-                            variant="plain"
+                            variant="secondary"
                             size="sm"
-                            disabled={savingFeedUrl || updateBusy}
-                            onClick={() => void handleSaveCustomFeed('', false)}
+                            loading={savingFeedUrl || updateBusy}
+                            disabled={!customFeedInput.trim()}
+                            onClick={() => void handleSaveCustomFeed(customFeedInput, true)}
                           >
-                            清除并关闭更新
+                            保存并检查更新
                           </Button>
-                        )}
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          loading={savingFeedUrl || updateBusy}
-                          disabled={!customFeedInput.trim()}
-                          onClick={() => void handleSaveCustomFeed(customFeedInput, true)}
-                        >
-                          保存并检查更新
-                        </Button>
+                        </div>
                       </div>
                     </div>
 
@@ -4436,28 +4454,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
 
                   <SatinCollapse open={techDetailsOpen}>
-                    <div className="border-t border-hairline divide-y divide-hairline">
-                      <SettingsRow
-                        label="桌面运行时"
-                        description="沙箱隔离与多窗口按需加载"
-                        control={<span className="text-caption font-mono text-secondary">Electron 45</span>}
-                      />
-                      <SettingsRow
-                        label="编辑器引擎"
-                        description="双引擎编辑，内置公式与图表"
-                        control={<span className="text-caption font-mono text-secondary">React 19 / PM</span>}
-                      />
-                      <SettingsRow
-                        label="本地存储"
-                        description="SQLite 持久化、全文检索与自动备份"
-                        control={<span className="text-caption font-mono text-secondary">SQLite + FTS5</span>}
-                      />
-                      <SettingsRow
-                        label="格式与扩展"
-                        description="多格式离线导入导出与 AI 写作"
-                        control={<span className="text-caption font-mono text-secondary">Offline I/O</span>}
-                      />
-                      <div className="p-4 space-y-2.5">
+                    <div className="border-t border-hairline">
+                      <div className="grid mv-settings-cards-4 gap-2.5 p-4">
+                        {[
+                          { label: '桌面运行时', value: 'Electron 45', desc: '沙箱隔离与多窗口按需加载' },
+                          { label: '编辑器引擎', value: 'React 19 / PM', desc: '双引擎编辑，内置公式与图表' },
+                          { label: '本地存储', value: 'SQLite + FTS5', desc: '持久化、全文检索与自动备份' },
+                          { label: '格式与扩展', value: 'Offline I/O', desc: '多格式离线导入导出与 AI' }
+                        ].map((spec) => (
+                          <div key={spec.label} className="rounded-lg border border-separator/70 bg-chrome/50 p-3 space-y-1">
+                            <div className="text-micro text-tertiary">{spec.label}</div>
+                            <div className="text-footnote font-semibold font-mono text-primary truncate">{spec.value}</div>
+                            <div className="text-micro text-tertiary leading-snug">{spec.desc}</div>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="grid mv-settings-cards-2 gap-2.5 px-4 pb-4">
                         {[
                           {
                             title: '后台同步',
@@ -4594,7 +4606,7 @@ const SwitchSettingsRow: React.FC<{
 }
 
 const StatTile: React.FC<{ label: string; value: string }> = ({ label, value }) => (
-  <div className="px-4 py-3 rounded-xl border border-separator bg-chrome">
+  <div className="px-4 py-3 rounded-xl border border-separator bg-elevated shadow-xs">
     <div className="text-caption text-tertiary">{label}</div>
     <div className="mt-1 text-headline font-semibold text-primary tabular-nums">{value}</div>
   </div>

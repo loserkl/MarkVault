@@ -421,7 +421,7 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
         previewTable ? (
           <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll bg-window">
             <table className="w-full border-collapse text-caption font-mono">
-              <thead className="sticky top-0 bg-list border-b border-separator z-10">
+              <thead data-custom-bg-solid="true" className="sticky top-0 bg-list border-b border-separator z-10">
                 <tr>
                   <th className="px-2.5 py-1.5 text-right text-tertiary font-medium w-10 border-r border-separator/50">#</th>
                   {previewTable.headers.map((h) => (

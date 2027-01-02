@@ -1492,7 +1492,8 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
                   <IconButton
                     size="xs"
                     label="复制"
-                    className="pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto absolute top-1 right-2 bg-elevated/95 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                    data-custom-bg-solid="true"
+                    className="pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto absolute top-1 right-2 bg-elevated opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                     onClick={() =>
                       void copyTextToClipboard(`${k}: ${v}`).then((ok) =>
                         tool.onToast(ok ? '已复制响应头' : '复制失败', ok ? 'success' : 'error')

@@ -94,12 +94,16 @@ const EMPTY_FORMAT_STATE: ActiveFormatState = {
   h1: false,
   h2: false,
   h3: false,
+  h4: false,
   bold: false,
   italic: false,
   underline: false,
   highlight: false,
   strike: false,
   code: false,
+  link: false,
+  canUndo: false,
+  canRedo: false,
   blockquote: false,
   bulletList: false,
   orderedList: false,
@@ -687,6 +691,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     },
     [lockStatus?.sessionUnlocked, onToast]
   )
+  const handleOpenSnippetPickerRef = useRef(handleOpenSnippetPicker)
+  handleOpenSnippetPickerRef.current = handleOpenSnippetPicker
 
   const handleOpenRichSnippetPicker = useCallback(
     (anchor: EditorCursorAnchor) => handleOpenSnippetPicker('edit', anchor),
@@ -1857,9 +1863,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         if (isRichModeRef.current) richRef.current?.redo()
         else splitRef.current?.redo()
       },
-      onToggleHeading: (lvl: 1 | 2 | 3) => {
+      onToggleHeading: (lvl: 0 | 1 | 2 | 3 | 4) => {
         if (isRichModeRef.current) richRef.current?.toggleHeading(lvl)
-        else splitRef.current?.linePrefix(`${'#'.repeat(lvl)} `)
+        else splitRef.current?.setHeadingLevel(lvl)
       },
       onToggleBold: () => {
         if (isRichModeRef.current) richRef.current?.toggleBold()
@@ -1963,6 +1969,16 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         const ts = formatNow()
         if (isRichModeRef.current) richRef.current?.insertText(ts)
         else splitRef.current?.wrap(ts)
+      },
+      onOpenSnippetPicker: () => {
+        const mode = isRichModeRef.current ? 'edit' : 'split'
+        const anchor =
+          mode === 'edit'
+            ? richRef.current?.captureCursorAnchor()
+            : splitRef.current?.captureCursorAnchor()
+        if (anchor) {
+          handleOpenSnippetPickerRef.current(mode, anchor)
+        }
       },
       onInsertToc: () => {
         commitFocusedNodeViewDraft()
@@ -2687,6 +2703,19 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     handleSubmitTag
   ])
 
+  const canRenderFormatBar = Boolean(note && showFormatBar && viewMode !== 'preview' && !note.isDeleted)
+  const formatBar = useMemo(
+    () =>
+      canRenderFormatBar ? (
+        <FormatBar
+          active={isRichMode ? activeFormat : undefined}
+          formatBrushMode={formatBrushMode}
+          {...formatBarHandlers}
+        />
+      ) : null,
+    [canRenderFormatBar, isRichMode, activeFormat, formatBrushMode, formatBarHandlers]
+  )
+
   const documentShellClass = 'mv-document flex-1 min-w-0 h-full bg-window relative overflow-hidden'
 
   if (!note) {
@@ -2798,14 +2827,6 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     )
   }
 
-  const formatBar = showFormatBar && viewMode !== 'preview' && !note.isDeleted ? (
-    <FormatBar
-      active={isRichMode ? activeFormat : undefined}
-      formatBrushMode={formatBrushMode}
-      {...formatBarHandlers}
-    />
-  ) : null
-
   const visibleReferenceNote =
     referenceNote &&
     !referenceNote.isDeleted &&
@@ -2837,6 +2858,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         focusMode={focusMode}
         viewMode={viewMode}
         showFormatBar={showFormatBar}
+        formatBar={formatBar}
         showOutline={inspectorOpen}
         showAiPanel={showAiPanel}
         plugins={plugins}
@@ -2893,7 +2915,6 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       <div className="mv-editor-body flex-1 min-h-0 flex overflow-hidden relative">
         <div
           className="mv-document-center relative flex-1 min-w-0 h-full flex flex-col overflow-hidden"
-          data-has-format-bar={Boolean(formatBar)}
           style={{ ['--mv-doc-zoom' as string]: docZoom / CONTENT_ZOOM.normal }}
         >
           {inlineAiState?.open && note && (
@@ -2984,7 +3005,6 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             </div>
           )}
 
-          {formatBar}
           {viewMode === 'split' && documentHeading}
 
           {/* Editor Canvas */}

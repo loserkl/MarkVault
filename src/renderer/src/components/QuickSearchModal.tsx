@@ -562,7 +562,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             {!rows.length && searching && skeleton && <div className="space-y-2 p-2">{[0,1,2,3].map((index) => <Skeleton key={index} className="h-10"/>)}</div>}
             {!rows.length && !searching && !currentSearch?.failed && <EmptyState compact icon={<Search size={24} strokeWidth={1.75} />} title="没有匹配的结果" description="试试其他关键词或筛选条件"/>}
             {visibleRows.map((item, index) => <React.Fragment key={item.key}>
-              {index === 0 || visibleRows[index - 1].group !== item.group ? <h3 className="sticky top-0 z-10 bg-window/95 px-2 pb-1 pt-2 text-caption font-semibold text-tertiary">{item.group}</h3> : null}
+              {index === 0 || visibleRows[index - 1].group !== item.group ? <h3 className="sticky top-0 z-10 bg-window px-2 pb-1 pt-2 text-caption font-semibold text-tertiary">{item.group}</h3> : null}
               <button type="button" data-row-idx={index} data-active={index === activeIndex} className="mv-palette-row flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left"
                 onPointerMove={(event) => {
                   if (event.pointerType !== 'touch' && index !== activeIndex && !isScrollingActive()) setActiveIndex(index)

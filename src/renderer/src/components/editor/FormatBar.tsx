@@ -6,6 +6,10 @@ import {
   Heading1,
   Heading2,
   Heading3,
+  Heading4,
+  Type,
+  ChevronDown,
+  BookmarkPlus,
   Bold,
   Italic,
   Underline,
@@ -34,7 +38,7 @@ import {
   Paintbrush
 } from 'lucide-react'
 import { shortcut } from '../../data/shortcuts'
-import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu } from '../../ui'
+import { Button, IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu } from '../../ui'
 import type { ActiveFormatState } from './RichMarkdownEditor'
 import { TextColorPopover } from './TextColorPopover'
 
@@ -42,7 +46,7 @@ interface FormatBarProps {
   active?: ActiveFormatState
   onUndo: () => void
   onRedo: () => void
-  onToggleHeading: (level: 1 | 2 | 3) => void
+  onToggleHeading: (level: 0 | 1 | 2 | 3 | 4) => void
   onToggleBold: () => void
   onToggleItalic: () => void
   onToggleUnderline: () => void
@@ -69,6 +73,7 @@ interface FormatBarProps {
   onOpenLinkPrompt: () => void
   onOpenWikiLinkPrompt: () => void
   onInsertTimestamp: () => void
+  onOpenSnippetPicker?: () => void
   onInsertToc?: () => void
   onUpdateToc?: () => void
 }
@@ -104,12 +109,24 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
   onOpenLinkPrompt,
   onOpenWikiLinkPrompt,
   onInsertTimestamp,
+  onOpenSnippetPicker,
   onInsertToc,
   onUpdateToc,
 }) => {
   const toolsRef = useRef<HTMLDivElement | null>(null)
+  const headingBtnRef = useRef<HTMLButtonElement | null>(null)
   const insertBtnRef = useRef<HTMLButtonElement | null>(null)
-  const [openMenu, setOpenMenu] = useState<'insert' | null>(null)
+  const [openMenu, setOpenMenu] = useState<'heading' | 'insert' | null>(null)
+  const activeHeadingLevel: 0 | 1 | 2 | 3 | 4 = active?.h1
+    ? 1
+    : active?.h2
+      ? 2
+      : active?.h3
+        ? 3
+        : active?.h4
+          ? 4
+          : 0
+  const headingLabel = activeHeadingLevel === 0 ? '正文' : `H${activeHeadingLevel}`
 
   // Non-passive horizontal wheel scroll + edge fade masks when format tools overflow horizontally
   useEffect(() => {
@@ -178,31 +195,58 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
   return (
     <div
       onMouseDown={(e) => e.preventDefault()}
-      className="mv-format-row shrink-0 select-none"
+      className="mv-format-row min-w-0 max-w-full select-none"
     >
       <div className="mv-format-bar flex max-w-full items-center gap-0.5">
         <div
           ref={toolsRef}
           className="mv-format-tools flex min-w-0 items-center gap-0.5 overflow-x-auto"
         >
-          <IconButton size="xs" label="撤销" shortcut={shortcut('undo')} onClick={onUndo}>
+          <IconButton
+            size="xs"
+            label="撤销"
+            shortcut={shortcut('undo')}
+            disabled={active ? !active.canUndo : false}
+            onClick={onUndo}
+          >
             <Undo2 className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
-          <IconButton size="xs" label="重做" shortcut={shortcut('redo')} onClick={onRedo}>
+          <IconButton
+            size="xs"
+            label="重做"
+            shortcut={shortcut('redo')}
+            disabled={active ? !active.canRedo : false}
+            onClick={onRedo}
+          >
             <Redo2 className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
 
           <ToolbarGroup separated />
 
-          <IconButton size="xs" label="一级标题" active={active?.h1} onClick={() => onToggleHeading(1)}>
-            <Heading1 className="w-3.5 h-3.5" strokeWidth={1.75} />
-          </IconButton>
-          <IconButton size="xs" label="二级标题" active={active?.h2} onClick={() => onToggleHeading(2)}>
-            <Heading2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-          </IconButton>
-          <IconButton size="xs" label="三级标题" active={active?.h3} onClick={() => onToggleHeading(3)}>
-            <Heading3 className="w-3.5 h-3.5" strokeWidth={1.75} />
-          </IconButton>
+          <Button
+            ref={headingBtnRef}
+            variant="plain"
+            size="xs"
+            tooltipSide="bottom"
+            title="标题与正文层级"
+            aria-label={`段落层级（当前：${activeHeadingLevel === 0 ? '正文' : `H${activeHeadingLevel} 标题`}）`}
+            aria-expanded={openMenu === 'heading'}
+            aria-haspopup="menu"
+            data-active={openMenu === 'heading' || activeHeadingLevel > 0 || undefined}
+            className={`mv-format-heading-trigger w-11 px-1 gap-0.5 justify-center text-caption ${
+              activeHeadingLevel > 0 ? 'text-accent' : 'text-secondary hover:text-primary'
+            }`}
+            onClick={() => setOpenMenu((m) => (m === 'heading' ? null : 'heading'))}
+          >
+            <span className="leading-none">{headingLabel}</span>
+            <ChevronDown
+              className={`w-3 h-3 opacity-70 shrink-0 transition-transform duration-[var(--mv-dur-fast)] ${
+                openMenu === 'heading' ? 'rotate-180' : ''
+              }`}
+              strokeWidth={2}
+              aria-hidden="true"
+            />
+          </Button>
 
           <ToolbarGroup separated />
 
@@ -246,6 +290,15 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
           </IconButton>
           <IconButton size="xs" label="行内代码" shortcut={shortcut('inlineCode')} active={active?.code} onClick={onToggleCode}>
             <Code className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
+          <IconButton
+            size="xs"
+            label="插入 / 编辑超链接"
+            shortcut={shortcut('link')}
+            active={active?.link}
+            onClick={onOpenLinkPrompt}
+          >
+            <LinkIcon className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
           {onClearFormatting && (
             <IconButton
@@ -299,13 +352,54 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
             <IconButton size="xs" label="插入表格" onClick={onOpenTableModal}><TableIcon className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
             <IconButton size="xs" label="插入图片" onClick={onPickImage}><ImageIcon className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
             <IconButton size="xs" label="插入代码块" shortcut={shortcut('codeBlock')} onClick={onInsertCodeBlock}><FileCode className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
+            <IconButton size="xs" label="插入流程图" onClick={onInsertMermaidBlock}><GitFork className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
           </ToolbarGroup>
         </div>
-        <IconButton size="xs" ref={insertBtnRef} label="插入更多内容块" active={openMenu === 'insert'} aria-expanded={openMenu === 'insert'} onClick={() => setOpenMenu(m => m ? null : 'insert')}>
+        <IconButton size="xs" ref={insertBtnRef} label="插入更多内容块" active={openMenu === 'insert'} aria-expanded={openMenu === 'insert'} onClick={() => setOpenMenu((m) => (m === 'insert' ? null : 'insert'))}>
           <Plus className="mv-format-plus w-3.5 h-3.5" strokeWidth={1.75} />
           <MoreHorizontal className="mv-format-more w-3.5 h-3.5" strokeWidth={1.75} />
         </IconButton>
       </div>
+        {/* Portal: Heading Level Menu */}
+        <PortalMenu
+          open={openMenu === 'heading'}
+          anchorEl={headingBtnRef.current}
+          align="left"
+          widthClass="w-44"
+          onClose={() => setOpenMenu(null)}
+        >
+          <MenuItem
+            icon={<Type className="w-4 h-4" strokeWidth={1.75} />}
+            label="正文"
+            checked={Boolean(active) && activeHeadingLevel === 0}
+            onSelect={() => onToggleHeading(0)}
+          />
+          <MenuSeparator />
+          <MenuItem
+            icon={<Heading1 className="w-4 h-4" strokeWidth={1.75} />}
+            label="一级标题"
+            checked={Boolean(active?.h1)}
+            onSelect={() => onToggleHeading(1)}
+          />
+          <MenuItem
+            icon={<Heading2 className="w-4 h-4" strokeWidth={1.75} />}
+            label="二级标题"
+            checked={Boolean(active?.h2)}
+            onSelect={() => onToggleHeading(2)}
+          />
+          <MenuItem
+            icon={<Heading3 className="w-4 h-4" strokeWidth={1.75} />}
+            label="三级标题"
+            checked={Boolean(active?.h3)}
+            onSelect={() => onToggleHeading(3)}
+          />
+          <MenuItem
+            icon={<Heading4 className="w-4 h-4" strokeWidth={1.75} />}
+            label="四级标题"
+            checked={Boolean(active?.h4)}
+            onSelect={() => onToggleHeading(4)}
+          />
+        </PortalMenu>
         {/* Portal: Insert Block Menu */}
         <PortalMenu
           open={openMenu === 'insert'}
@@ -362,6 +456,13 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
           />
           <MenuSeparator />
           <MenuSection title="文档结构" />
+          {onOpenSnippetPicker && (
+            <MenuItem
+              icon={<BookmarkPlus className="w-4 h-4" strokeWidth={1.75} />}
+              label="常用片段"
+              onSelect={onOpenSnippetPicker}
+            />
+          )}
           <MenuItem
             icon={<Calendar className="w-4 h-4" strokeWidth={1.75} />}
             label="当前日期时间"

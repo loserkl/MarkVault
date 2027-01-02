@@ -1575,7 +1575,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                 </div>
               </div>
 
-              {!queue && <div className="pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 rounded-md border border-separator/80 bg-elevated/95 backdrop-blur-sm p-0.5 shadow-card opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-[var(--mv-dur-fast)]">
+              {!queue && <div data-custom-bg-solid="true" className="pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 rounded-md border border-separator/80 bg-elevated p-0.5 shadow-card opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-[var(--mv-dur-fast)]">
                 <IconButton
                   size="xs"
                   label="仅复制（保持窗口打开）"

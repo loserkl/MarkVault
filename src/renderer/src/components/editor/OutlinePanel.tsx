@@ -435,7 +435,8 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
 
                     {hasHeadingMenu && (
                       <div
-                        className={`absolute right-1 top-1/2 -translate-y-1/2 rounded-md bg-window/95 border border-separator/70 shadow-xs transition-opacity ${
+                        data-custom-bg-solid="true"
+                        className={`absolute right-1 top-1/2 -translate-y-1/2 rounded-md bg-window border border-separator/70 shadow-xs transition-opacity ${
                           actionMenu?.index === node.index
                             ? 'opacity-100 pointer-events-auto'
                             : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto'

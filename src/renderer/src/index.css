@@ -74,8 +74,20 @@ html[data-custom-bg='on'] :is(.mv-home-topbar, .mv-plugin-header) {
   -webkit-backdrop-filter: blur(10px);
 }
 
-/* Keep overlay modals, settings dialogs, and menus opaque for crisp contrast over any wallpaper */
-html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdialog'], [role='menu'], [role='tooltip'], [data-custom-bg-solid='true']) {
+/* Keep overlay modals, popovers, menus, floating toolbars, and marked sticky headers opaque for crisp contrast over any wallpaper */
+html[data-custom-bg='on'] :is(
+  [role='dialog'],
+  [role='alertdialog'],
+  [role='menu'],
+  [role='tooltip'],
+  .mv-portal-menu,
+  .mv-glass,
+  .mv-floating-dock,
+  .mv-image-tools,
+  .mv-block-handle,
+  .mv-batch-bar,
+  [data-custom-bg-solid='true']
+) {
   --mv-bg-window: var(--mv-surface-window, #ffffff);
   --mv-bg-sidebar: var(--mv-surface-sidebar, #f8f9fa);
   --mv-bg-list: var(--mv-surface-list, #fbfbfc);

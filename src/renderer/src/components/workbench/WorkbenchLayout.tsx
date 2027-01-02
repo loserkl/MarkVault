@@ -361,7 +361,7 @@ export const CodeBlockViewer: React.FC<{
           ref={scrollRef}
           className={`flex-1 min-h-0 overflow-auto mv-thin-scroll bg-[var(--mv-code-card-bg)] select-text ${className}`}
         >
-          <div className="sticky top-0 px-3.5 py-1 border-b border-separator/50 bg-list text-caption text-tertiary tabular-nums flex items-center justify-between gap-2">
+          <div data-custom-bg-solid="true" className="sticky top-0 px-3.5 py-1 border-b border-separator/50 bg-list text-caption text-tertiary tabular-nums flex items-center justify-between gap-2">
             <span>
               大文本预览 · {totalLineCount.toLocaleString()} 行
               {isTruncatedWrap ? `（换行模式已显示前 ${wrapLineLimit.toLocaleString()} 行，关闭换行可 60fps 虚拟滚动浏览全部）` : ''}

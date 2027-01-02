@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { ArrowRight } from 'lucide-react'
 import type { GlobalShortcutsState } from '@shared/types'
 import { SHORTCUT_GROUPS, SHORTCUTS } from '../data/shortcuts'
-import { Button, Kbd, SearchField, Sheet, formatShortcut } from '../ui'
+import { Button, Kbd, SearchField, SegmentedControl, Sheet, formatShortcut } from '../ui'
 import { GlobalShortcutsPanel, useGlobalShortcuts } from './GlobalShortcutsPanel'
 
 const SYSTEM_GLOBAL_IDS = new Set(['widget', 'screenshotPin'])
@@ -23,6 +23,7 @@ export function ShortcutList({
   onOpenSettings?: () => void
 }) {
   const [query, setQuery] = useState('')
+  const [scope, setScope] = useState<'all' | 'global' | 'local'>('all')
 
   // 两段列表一起显示，防止全局快捷键加载后把已显示的行推走。
   if (globalShortcuts === undefined) {
@@ -37,20 +38,36 @@ export function ShortcutList({
         value.toLocaleLowerCase().includes(normalized)
       )
   )
+  const showGlobal = Boolean(globalShortcuts) && (!searchable || scope !== 'local')
+  const showLocal = !searchable || scope !== 'global'
+
   return (
     <>
       {searchable && (
-        <div className="mb-5">
-          <SearchField
-            controlSize="sm"
-            aria-label="搜索快捷键"
-            placeholder="搜索全局或应用内快捷键"
-            value={query}
-            onValueChange={setQuery}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
+          <SegmentedControl<'all' | 'global' | 'local'>
+            size="sm"
+            label="快捷键范围"
+            value={scope}
+            onChange={setScope}
+            options={[
+              { value: 'all', label: '全部' },
+              { value: 'global', label: '全局热键' },
+              { value: 'local', label: '应用内' }
+            ]}
           />
+          <div className="w-full sm:w-64">
+            <SearchField
+              controlSize="sm"
+              aria-label="搜索快捷键"
+              placeholder="搜索全局或应用内快捷键"
+              value={query}
+              onValueChange={setQuery}
+            />
+          </div>
         </div>
       )}
-      {globalShortcuts && (
+      {showGlobal && globalShortcuts && (
         <GlobalShortcutsPanel
           state={globalShortcuts}
           onStateChange={onGlobalShortcutsChange}
@@ -60,32 +77,42 @@ export function ShortcutList({
           onOpenSettings={onOpenSettings}
         />
       )}
-      <div data-guide-target="local-shortcuts" className="mb-2.5 px-1 flex items-center justify-between gap-2">
-        <h3 className="text-caption font-semibold text-secondary tracking-wide">
-          应用内快捷键
-        </h3>
-      </div>
-      <div className={searchable ? 'grid gap-4 mv-sheet-grid-2' : 'grid gap-4 mv-sheet-grid-3'}>
-        {SHORTCUT_GROUPS.map((group) => {
-          const items = entries.filter((item) => item.group === group)
-          if (!items.length) return null
-          return (
-            <section key={group} className="space-y-1.5">
-              <h4 className="px-1 text-caption font-medium text-tertiary">{group}</h4>
-              <dl className="mv-settings-group overflow-hidden">
-                {items.map((item) => (
-                  <div key={item.id} className="flex min-h-9 items-center justify-between gap-3 px-3.5 py-2 text-footnote">
-                    <dt className="text-primary">{item.label}</dt>
-                    <dd className="shrink-0"><Kbd keys={item.keys} /></dd>
+      {showLocal && (
+        <>
+          <div data-guide-target="local-shortcuts" className="mb-2.5 px-1 flex items-center justify-between gap-2">
+            <h3 className="text-caption font-semibold text-secondary tracking-wide">
+              应用内快捷键
+            </h3>
+            <span className="text-caption text-tertiary tabular-nums">{entries.length} 项</span>
+          </div>
+          <div className="mv-shortcuts-masonry">
+            {SHORTCUT_GROUPS.map((group) => {
+              const items = entries.filter((item) => item.group === group)
+              if (!items.length) return null
+              return (
+                <section key={group}>
+                  <div className="mv-settings-group overflow-hidden">
+                    <div className="bg-chrome/50 px-3.5 py-2 flex items-center justify-between gap-2">
+                      <h4 className="text-caption font-semibold text-secondary">{group}</h4>
+                      <span className="text-micro text-tertiary tabular-nums">{items.length}</span>
+                    </div>
+                    <dl className="divide-y divide-hairline">
+                      {items.map((item) => (
+                        <div key={item.id} className="flex min-h-8 items-center justify-between gap-2 px-3.5 py-1.5 text-caption">
+                          <dt className="text-primary truncate">{item.label}</dt>
+                          <dd className="shrink-0"><Kbd keys={item.keys} /></dd>
+                        </div>
+                      ))}
+                    </dl>
                   </div>
-                ))}
-              </dl>
-            </section>
-          )
-        })}
-      </div>
-      {!entries.length && normalized && (
-        <p className="mt-2 text-body text-tertiary">没有找到匹配的应用内快捷键</p>
+                </section>
+              )
+            })}
+          </div>
+          {!entries.length && normalized && (
+            <p className="mt-2 text-body text-tertiary">没有找到匹配的应用内快捷键</p>
+          )}
+        </>
       )}
     </>
   )

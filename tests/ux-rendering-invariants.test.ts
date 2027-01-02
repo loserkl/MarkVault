@@ -59,7 +59,8 @@ describe('Rendering & UX invariants', () => {
     const bar = stylesheet.match(/^\.mv-format-bar\s*\{([^}]+)\}/m)?.[1]
 
     expect(row).toContain('position: relative;')
-    expect(bar).toContain('background: var(--mv-bg-elevated);')
+    expect(bar).toContain('background: transparent;')
+    expect(bar).toContain('box-shadow: none;')
     expect(bar).not.toContain('backdrop-filter')
     expect(formatBarSource).not.toContain('data-dimmed')
   })

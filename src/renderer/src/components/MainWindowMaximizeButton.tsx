@@ -57,19 +57,21 @@ export function MainWindowMaximizeButton() {
   }
 
   return (
-    <IconButton
-      size="sm"
-      tooltipSide="bottom"
-      label={maximized ? '还原窗口大小' : '最大化窗口'}
-      className="mv-window-max-btn titlebar-no-drag w-[30px] h-[30px]"
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={() => void handleToggle()}
-    >
-      {maximized ? (
-        <Minimize2 size={14} strokeWidth={1.75} aria-hidden="true" />
-      ) : (
-        <Maximize2 size={14} strokeWidth={1.75} aria-hidden="true" />
-      )}
-    </IconButton>
+    <span className="mv-window-max-group titlebar-no-drag">
+      <IconButton
+        size="xs"
+        tooltipSide="bottom"
+        label={maximized ? '还原窗口大小' : '最大化窗口'}
+        className="mv-window-max-btn"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => void handleToggle()}
+      >
+        {maximized ? (
+          <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+        ) : (
+          <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+        )}
+      </IconButton>
+    </span>
   )
 }

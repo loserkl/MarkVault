@@ -1102,7 +1102,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
           </div>
         ) : viewMode === 'side-by-side' ? (
           <div className="min-w-[540px]">
-            <div className="sticky top-0 z-10 grid grid-cols-2 border-b border-separator bg-list text-caption font-sans font-semibold text-secondary">
+            <div data-custom-bg-solid="true" className="sticky top-0 z-10 grid grid-cols-2 border-b border-separator bg-list text-caption font-sans font-semibold text-secondary">
               <div className="px-3 py-1.5 border-r border-separator truncate">原文档 · {oldName}</div>
               <div className="px-3 py-1.5 truncate">新文档 · {newName}</div>
             </div>

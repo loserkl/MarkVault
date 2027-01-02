@@ -20,6 +20,7 @@ import { DEFAULT_STARTER_FLOWCHART_CODE } from '../../utils/flowchartCodec'
 import { Button, formatShortcut, hasOpenPortalMenu, Sheet, TextField, ToolbarGroup } from '../../ui'
 import { useEditor, EditorContent } from '@tiptap/react'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
+import { undoDepth, redoDepth } from '@tiptap/pm/history'
 import { DOMParser as PmDOMParser } from '@tiptap/pm/model'
 import {
   Heading1,
@@ -250,12 +251,16 @@ export interface ActiveFormatState {
   h1: boolean
   h2: boolean
   h3: boolean
+  h4: boolean
   bold: boolean
   italic: boolean
   underline: boolean
   highlight: boolean
   strike: boolean
   code: boolean
+  link: boolean
+  canUndo: boolean
+  canRedo: boolean
   blockquote: boolean
   bulletList: boolean
   orderedList: boolean
@@ -299,12 +304,16 @@ export const EMPTY_FORMAT_STATE: ActiveFormatState = {
   h1: false,
   h2: false,
   h3: false,
+  h4: false,
   bold: false,
   italic: false,
   underline: false,
   highlight: false,
   strike: false,
   code: false,
+  link: false,
+  canUndo: false,
+  canRedo: false,
   blockquote: false,
   bulletList: false,
   orderedList: false,
@@ -319,7 +328,7 @@ export interface RichEditorHandle {
   focus: () => void
   undo: () => void
   redo: () => void
-  toggleHeading: (level: 1 | 2 | 3) => void
+  toggleHeading: (level: 0 | 1 | 2 | 3 | 4) => void
   toggleBold: () => void
   toggleItalic: () => void
   toggleUnderline: () => void
@@ -422,6 +431,7 @@ function computeActiveFormatFast(state: import('@tiptap/pm/state').EditorState):
   let h1 = false
   let h2 = false
   let h3 = false
+  let h4 = false
   let blockquote = false
   let bulletList = false
   let orderedList = false
@@ -436,6 +446,7 @@ function computeActiveFormatFast(state: import('@tiptap/pm/state').EditorState):
       if (level === 1) h1 = true
       else if (level === 2) h2 = true
       else if (level === 3) h3 = true
+      else if (level === 4) h4 = true
     } else if (name === 'blockquote') {
       blockquote = true
     } else if (name === 'bulletList') {
@@ -455,6 +466,7 @@ function computeActiveFormatFast(state: import('@tiptap/pm/state').EditorState):
   let highlight = false
   let strike = false
   let code = false
+  let link = false
   let textColor: string | null = null
   let textBg: string | null = null
 
@@ -469,9 +481,13 @@ function computeActiveFormatFast(state: import('@tiptap/pm/state').EditorState):
     else if (name === 'highlight') highlight = true
     else if (name === 'strike') strike = true
     else if (name === 'code') code = true
+    else if (name === 'link') link = true
     else if (name === 'textColor') textColor = normalizeNoteColorValue(mark.attrs.color, 'fg')
     else if (name === 'textBg') textBg = normalizeNoteColorValue(mark.attrs.bg, 'bg')
   }
+
+  const canUndo = undoDepth(state) > 0
+  const canRedo = redoDepth(state) > 0
 
   const cellBg = inTable || inTableCellSelection ? getActiveTableCellBg(state) : null
   if (inTableCellSelection) {
@@ -482,12 +498,16 @@ function computeActiveFormatFast(state: import('@tiptap/pm/state').EditorState):
     h1,
     h2,
     h3,
+    h4,
     bold,
     italic,
     underline,
     highlight,
     strike,
     code,
+    link,
+    canUndo,
+    canRedo,
     blockquote,
     bulletList,
     orderedList,
@@ -531,12 +551,16 @@ function sameActiveFormat(a: ActiveFormatState, b: ActiveFormatState): boolean {
     a.h1 === b.h1 &&
     a.h2 === b.h2 &&
     a.h3 === b.h3 &&
+    a.h4 === b.h4 &&
     a.bold === b.bold &&
     a.italic === b.italic &&
     a.underline === b.underline &&
     a.highlight === b.highlight &&
     a.strike === b.strike &&
     a.code === b.code &&
+    a.link === b.link &&
+    a.canUndo === b.canUndo &&
+    a.canRedo === b.canRedo &&
     a.blockquote === b.blockquote &&
     a.bulletList === b.bulletList &&
     a.orderedList === b.orderedList &&
@@ -3716,7 +3740,10 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           undo: () => focusChain()?.undo().run(),
           redo: () => focusChain()?.redo().run(),
           toggleHeading: (level) =>
-            applyScopedBlockFormat(editor, level === 1 ? 'h1' : level === 2 ? 'h2' : 'h3'),
+            applyScopedBlockFormat(
+              editor,
+              level === 0 ? 'paragraph' : level === 1 ? 'h1' : level === 2 ? 'h2' : level === 3 ? 'h3' : 'h4'
+            ),
           toggleBold: () => focusChain()?.toggleBold().run(),
           toggleItalic: () => focusChain()?.toggleItalic().run(),
           toggleUnderline: () => focusChain()?.toggleUnderline().run(),

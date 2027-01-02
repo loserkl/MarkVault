@@ -1159,6 +1159,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                       top: `${pendingText.pctY}%`,
                       transform: `translate(${pendingText.pctX > 55 ? '-100%' : '0'}, ${pendingText.pctY > 75 ? '-100%' : '0'})`
                     }}
+                    data-custom-bg-solid="true"
                     className="absolute z-popover flex items-center gap-1 rounded-md border border-accent bg-elevated p-1 shadow-popover"
                   >
                     <input

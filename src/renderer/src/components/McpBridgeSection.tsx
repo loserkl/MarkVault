@@ -526,7 +526,7 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
         </div>
         <div className="mv-settings-group overflow-hidden">
           <div
-            className="p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+            className="p-3.5 grid mv-settings-cards-3 gap-2.5"
             data-guide-target="mcp-clients-grid"
           >
             {visibleClients.map((client) => {

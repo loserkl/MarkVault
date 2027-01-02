@@ -197,6 +197,7 @@ interface EditorHeaderProps {
   focusMode?: boolean
   viewMode: EditorViewMode
   showFormatBar: boolean
+  formatBar?: React.ReactNode
   showOutline: boolean
   showAiPanel?: boolean
   plugins?: InstalledPluginRecord[]
@@ -254,6 +255,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   focusMode = false,
   viewMode,
   showFormatBar,
+  formatBar,
   showOutline,
   showAiPanel = false,
   plugins = [],
@@ -311,7 +313,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   const canEdit = viewMode !== 'preview' && !note.isDeleted
 
   return (
-    <header className="mv-toolbar shrink-0">
+    <header className="mv-toolbar shrink-0" data-has-format-bar={Boolean(formatBar) || undefined}>
       <div onMouseDown={(e) => e.preventDefault()} className="mv-editor-mode">
         <SegmentedControl<EditorViewMode>
           size="sm"
@@ -325,6 +327,8 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           ]}
         />
       </div>
+
+      {formatBar && <div className="mv-toolbar-format">{formatBar}</div>}
 
       <div role="group" aria-label="笔记工具" onMouseDown={(e) => e.preventDefault()} className="mv-toolbar-actions">
         <div className="mv-editor-inspection-actions">

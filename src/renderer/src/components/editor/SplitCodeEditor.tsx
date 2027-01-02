@@ -53,6 +53,7 @@ export interface SplitCodeEditorHandle {
   clearFormatting: () => void
   toggleFormatBrush: (lockContinuous?: boolean) => void
   linePrefix: (prefix: string) => void
+  setHeadingLevel: (level: 0 | 1 | 2 | 3 | 4) => void
   insertCodeBlock: (lang?: string) => void
   insertTextAtCursor: (text: string, replaceFrom?: number, replaceTo?: number) => void
   getRangeText: (from: number, to: number) => string | null
@@ -480,6 +481,27 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
         },
         toggleFormatBrush: (lockContinuous) => toggleFormatBrush(lockContinuous),
         linePrefix: (prefix) => cmLinePrefix(prefix),
+        setHeadingLevel: (level) => {
+          const view = viewRef.current
+          if (!view) return
+          const line = view.state.doc.lineAt(view.state.selection.main.from)
+          const match = line.text.match(/^(#{1,6})\s+/)
+          if (level === 0) {
+            if (!match) return
+            view.dispatch({ changes: { from: line.from, to: line.from + match[0].length, insert: '' } })
+          } else {
+            const target = `${'#'.repeat(level)} `
+            if (match && match[0] === target) {
+              view.dispatch({ changes: { from: line.from, to: line.from + match[0].length, insert: '' } })
+            } else {
+              view.dispatch({
+                changes: { from: line.from, to: line.from + (match ? match[0].length : 0), insert: target }
+              })
+            }
+          }
+          view.focus()
+          setSelectionBubble(null)
+        },
         insertCodeBlock: (lang = 'ts') => {
           if (viewRef.current) insertCodeBlockAtCursor(viewRef.current, lang)
         },

@@ -31,15 +31,17 @@ export function ContentZoomControls({ label, preference, onBeforeChange }: Conte
       <IconButton
         label="缩小内容"
         size="xs"
+        className="w-5 h-5"
         disabled={value <= min}
         onClick={() => changeZoom(Math.max(min, value - step))}
       >
-        <Minus size={14} strokeWidth={1.75} aria-hidden="true" />
+        <Minus size={12} strokeWidth={1.75} aria-hidden="true" />
       </IconButton>
       <Button
         variant="plain"
         size="xs"
-        className="mv-content-zoom-value px-0"
+        tooltipSide="bottom"
+        className="mv-content-zoom-value h-5 px-0 text-micro"
         title="恢复 100% 缩放"
         aria-label={`恢复 100% 缩放（当前 ${value}%）`}
         onClick={() => changeZoom(normal)}
@@ -49,10 +51,11 @@ export function ContentZoomControls({ label, preference, onBeforeChange }: Conte
       <IconButton
         label="放大内容"
         size="xs"
+        className="w-5 h-5"
         disabled={value >= max}
         onClick={() => changeZoom(Math.min(max, value + step))}
       >
-        <Plus size={14} strokeWidth={1.75} aria-hidden="true" />
+        <Plus size={12} strokeWidth={1.75} aria-hidden="true" />
       </IconButton>
     </div>
   )

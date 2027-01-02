@@ -56,7 +56,7 @@ export function GeneralPreferences() {
   return (
     <>
       <PreferenceRow label="称呼" description="用于首页问候">
-        <input className="mv-pref-input" aria-label="称呼" placeholder="如：小唐" value={nickname} maxLength={40} onChange={(event) => setNickname(event.target.value)} />
+        <input className="mv-pref-input w-[220px]" aria-label="称呼" placeholder="如：小唐" value={nickname} maxLength={40} onChange={(event) => setNickname(event.target.value)} />
       </PreferenceRow>
       <PreferenceRow label="启动时打开" description="重新启动应用后生效">
         <SegmentedControl label="启动时打开" value={startup} onChange={setStartup} options={[{ value: 'home', label: '首页' }, { value: 'editor', label: '上次的页面' }]} />
@@ -64,7 +64,7 @@ export function GeneralPreferences() {
       <PreferenceRow label="默认新建位置">
         <SegmentedControl label="默认新建位置" value={newNoteLocation} onChange={setNewNoteLocation} options={[{ value: 'current', label: '当前文件夹' }, { value: 'root', label: '根目录' }]} />
       </PreferenceRow>
-      <PreferenceRow label="语言"><Select controlSize="sm" className="w-[200px]" disabled ariaLabel="语言"><option>简体中文</option></Select></PreferenceRow>
+      <PreferenceRow label="语言"><Select controlSize="sm" className="w-[220px]" disabled ariaLabel="语言"><option>简体中文</option></Select></PreferenceRow>
     </>
   )
 }
@@ -154,6 +154,7 @@ export function EditorPreferences() {
   ] as const
   return (
     <>
+      <div className="bg-chrome/40 px-4 py-1.5 text-micro font-medium text-tertiary">写作与排版</div>
       <PreferenceRow label="正文字体"><SegmentedControl label="正文字体" value={fontStyle} onChange={setFontStyle} options={[{ value: 'sans', label: '系统' }, { value: 'serif', label: '衬线' }, { value: 'mono', label: '等宽' }]} /></PreferenceRow>
       <PreferenceRow label="正文字号"><label className="flex items-center gap-3 text-caption"><Slider aria-label="正文字号" min={13} max={20} value={fontSize} onChange={(event) => setFontSize(Number(event.target.value))} /><span className="w-9 text-right tabular-nums text-secondary">{fontSize}px</span></label></PreferenceRow>
       <PreferenceRow label="行高"><SegmentedControl label="行高" value={height} onChange={setHeight} options={[{ value: '1.45', label: '1.45' }, { value: '1.6', label: '1.6' }, { value: '1.75', label: '1.75' }, { value: '1.9', label: '1.9' }, { value: '2.1', label: '2.1' }]} /></PreferenceRow>
@@ -161,15 +162,18 @@ export function EditorPreferences() {
       <PreferenceRow label="正文宽度"><SegmentedControl label="正文宽度" value={width} onChange={setWidth} options={[{ value: 'narrow', label: '窄' }, { value: 'standard', label: '标准' }, { value: 'wide', label: '宽' }, { value: 'full', label: '全宽' }]} /></PreferenceRow>
       <PreferenceRow label="默认视图"><SegmentedControl label="默认视图" value={defaultView} onChange={setDefaultView} options={[{ value: 'edit', label: '写作' }, { value: 'split', label: '源码' }, { value: 'preview', label: '阅读' }]} /></PreferenceRow>
       <PreferenceRow label="Tab 缩进" description="适用于源码编辑"><SegmentedControl label="Tab 缩进" value={indent} onChange={setIndent} options={[{ value: '2', label: '2 空格' }, { value: '4', label: '4 空格' }]} /></PreferenceRow>
-      {toggles.map(([label, value, setter]) => (
-        <SwitchPreferenceRow key={label} label={label} checked={value} onChange={setter} />
-      ))}
-      <SwitchPreferenceRow
-        label="超大图片粘贴自动压缩"
-        description="超过 1.5 MB 的 PNG / JPG 自动转为 WebP"
-        checked={compressLargeImages}
-        onChange={setCompressLargeImages}
-      />
+      <div className="bg-chrome/40 px-4 py-1.5 text-micro font-medium text-tertiary">智能辅助与专注</div>
+      <div className="mv-settings-split-grid">
+        {toggles.map(([label, value, setter]) => (
+          <SwitchPreferenceRow key={label} label={label} checked={value} onChange={setter} />
+        ))}
+        <SwitchPreferenceRow
+          label="超大图片粘贴自动压缩"
+          description="超过 1.5 MB 的 PNG / JPG 自动转为 WebP"
+          checked={compressLargeImages}
+          onChange={setCompressLargeImages}
+        />
+      </div>
     </>
   )
 }

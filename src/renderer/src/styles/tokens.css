@@ -547,7 +547,7 @@
   --mv-bg-list: #edf3ec;
   --mv-bg-elevated: #fcfdfb;
   --mv-bg-chrome: #eef3ed;
-  --mv-bg-popover: var(--mv-bg-elevated);
+  --mv-bg-popover: #fcfdfb;
   --mv-bg-home: #ecf2ea;
   --mv-bg-hud: #233d32;
   --mv-text-primary: #22392f;

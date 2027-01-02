@@ -125,7 +125,7 @@ export const FloatingOrbSettingsRows: React.FC<FloatingOrbSettingsRowsProps> = (
               <span className="w-10 text-right text-caption font-medium text-secondary tabular-nums">
                 {currentSize}px
               </span>
-              <div className="flex items-center gap-1">
+              <div className="inline-flex items-center gap-0.5 rounded-lg border border-separator bg-chrome p-0.5">
                 {QUICK_SIZE_PRESETS.map((preset) => (
                   <Button
                     key={preset.size}
@@ -160,7 +160,7 @@ export const FloatingOrbSettingsRows: React.FC<FloatingOrbSettingsRowsProps> = (
               <span className="w-10 text-right text-caption font-medium text-secondary tabular-nums">
                 {opacityPct}%
               </span>
-              <div className="flex items-center gap-1">
+              <div className="inline-flex items-center gap-0.5 rounded-lg border border-separator bg-chrome p-0.5">
                 {QUICK_OPACITY_PRESETS.map((preset) => (
                   <Button
                     key={preset.opacity}

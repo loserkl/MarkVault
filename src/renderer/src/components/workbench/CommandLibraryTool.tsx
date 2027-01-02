@@ -593,7 +593,8 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
                 <IconButton
                   size="xs"
                   label="快速复制"
-                  className="pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto absolute top-1.5 right-1.5 bg-elevated/95 border border-separator/70 shadow-xs opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                  data-custom-bg-solid="true"
+                  className="pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto absolute top-1.5 right-1.5 bg-elevated border border-separator/70 shadow-xs opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                   onClick={(e) => {
                     e.stopPropagation()
                     void copyCommand(item)
